@@ -829,38 +829,17 @@ async function sendPacket(isResend) {
           <li>The Schedule of Values (draw schedule)</li>
           <li>The Xactimate estimate detail</li>
         </ul>
-        <p style="margin:0;">A copy of the full packet PDF is attached for your records — <strong>you don't need to print or sign the PDF.</strong> To sign, tap the button below (or the link above).</p>`,
+        <p style="margin:0;">Everything is on one secure page — <strong>review the full contract and sign right there.</strong> Nothing to print, download, or mail back. Tap the button below (or the link above) to begin. A signed copy will be emailed to you the moment you finish.</p>`,
       ctaLabel: 'Review & Sign Packet',
       ctaUrl: signUrl,
       signoffName: senderDisplayName,
     });
 
-    // Attempt to attach the merged contract packet PDF (best-effort).
-    // If the PDF fetch fails for any reason, we still send the email with link only.
-    let attachments;
-    if (activePkt.merged_pdf_url) {
-      try {
-        // Prepend a "Review & Sign Online" cover page (with the clickable sign
-        // link) so a customer who opens the attachment still sees where to sign.
-        // Falls back to the unstamped PDF if stamping fails for any reason.
-        let pdfBase64 = null;
-        try {
-          const ab = await (await fetch(activePkt.merged_pdf_url)).arrayBuffer();
-          pdfBase64 = await _stampSignLinkCoverPage(ab, signUrl);
-        } catch (stampErr) {
-          console.warn('[packet] sign-link cover-page add failed, attaching unstamped PDF:', stampErr);
-        }
-        if (!pdfBase64) pdfBase64 = await fetchAsBase64(activePkt.merged_pdf_url);
-        const filename = `Contract-Packet-${(p.albi_job_number || 'JG').replace(/[^a-zA-Z0-9._-]/g, '_')}.pdf`;
-        attachments = [{
-          filename,
-          content_base64: pdfBase64,
-          mime_type: 'application/pdf',
-        }];
-      } catch (attachErr) {
-        console.warn('[packet] PDF attach failed, sending link-only:', attachErr);
-      }
-    }
+    // No PDF attachment — on purpose. The signing portal (sign.html) is the
+    // ONLY place the contract can be reviewed, so a customer can never get
+    // stuck trying to sign a flat PDF. They click the link, read the full
+    // packet on the page, and sign there. The signed copy is emailed to them
+    // automatically once they finish.
 
     // Send via platform mailer (Cloudflare Worker → Gmail API).
     // Sender impersonation is via Google Workspace domain-wide delegation.
@@ -871,7 +850,6 @@ async function sendPacket(isResend) {
       html: emailBody,
       text: `${isResend ? 'Reminder: your' : 'Your'} JG Restoration contract packet is ready for signature.\n\nReview and sign here: ${signUrl}\n\n— ${senderDisplayName}`,
       reply_to: senderEmail,
-      attachments,
     });
 
     // Audit log — record the send to rebuild_messages.
