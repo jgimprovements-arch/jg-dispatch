@@ -6428,6 +6428,7 @@ function renderDetailSection(title, kind, rows, isUnassigned, mode, tradeDefault
                     }).join('')}
                     <option value="__new_trade__" style="font-style:italic;color:var(--orange);">+ New trade…</option>
                   </select>
+                  ${kind !== 'item' ? `<button class="wobx-split-btn" data-kind="${kind}" data-id="${esc(r.id)}" title="Split this line across crews / WOs" style="margin-left:6px;background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;padding:2px 7px;font-size:12px;line-height:1;">✂</button>` : ''}
                 </td>
               </tr>
             `;
@@ -6777,6 +6778,14 @@ function wireWoDetailModal(tradeKey) {
       closeWoDetailModal();
       renderTabContent();
       setTimeout(() => openWoDetailModal(tradeKey, tradeLabel), 50);
+    });
+  });
+
+  // ─── Split a line across crews / WOs ─────────────────────────────────────
+  document.querySelectorAll('.wobx-split-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      openWoSplitModal(btn.dataset.kind, btn.dataset.id, tradeKey, MERGED_TRADE_GROUPS[tradeKey]?.label || tradeKey);
     });
   });
 
@@ -7304,6 +7313,148 @@ async function moveCoBucketItemsToWo(itemIds, targetWoId, targetTradeCategory, w
 
 // JG Purchased Materials modal — shows all materials carved out from JG-supplies trades,
 // grouped by trade, sortable, with section totals. View-only for now.
+// ─── Split a component line across crews / work orders ──────────────────────
+// Replaces one labor/material/equipment line with N parts that always sum back
+// to the original quantity and dollars. The last part auto-balances: change one
+// to 60 and the remainder snaps to 40, so the parts can never exceed the total.
+// Each part gets its own trade → flows to its own WO.
+function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
+  if (kind === 'item') { toast('Splitting applies to labor / material / equipment lines.', true); return; }
+  const bucketKey = kind === 'material' ? 'materials' : (kind === 'labor' ? 'labor' : 'equipment');
+  const row = ((state.woBudget && state.woBudget[bucketKey]) || []).find(r => String(r.id) === String(rowId));
+  if (!row) { toast('Line not found.', true); return; }
+  const qtyField = kind === 'labor' ? 'hours' : 'quantity';
+  const origQty = Number(row[qtyField]) || 0;
+  const origTotal = Number(row.total) || 0;
+  const unitLbl = kind === 'labor' ? 'hrs' : (row.unit || 'units');
+  if (origQty <= 0) { toast('This line has no quantity to split.', true); return; }
+
+  const rollup = (typeof computeTradeRollup === 'function') ? computeTradeRollup(state.woBudget) : [];
+  const tradeKeys = rollup.filter(t => !t.isSynthetic).map(t => t.category);
+  if (!tradeKeys.length) tradeKeys.push(row.trade_category || 'general');
+
+  function tradeSelect(selVal, idx) {
+    const opts = tradeKeys.map(key => {
+      const g = MERGED_TRADE_GROUPS[key] || { label: key, categories: [key] };
+      const isSel = g.categories.includes(selVal);
+      return `<option value="${esc(g.categories[0])}" ${isSel ? 'selected' : ''}>${esc(g.label)}</option>`;
+    }).join('');
+    return `<select class="split-trade" data-i="${idx}" style="padding:6px 8px;border-radius:6px;border:1.5px solid var(--line);font-size:12px;min-width:150px;">${opts}</select>`;
+  }
+
+  // parts: all but the last are editable; the last is the auto-balanced remainder
+  let parts = [
+    { qty: Math.round((origQty / 2) * 100) / 100, trade: row.trade_category || tradeKeys[0] },
+    { qty: 0, trade: tradeKeys[0] },
+  ];
+  const remainder = () => Math.round((origQty - parts.slice(0, -1).reduce((s, p) => s + (Number(p.qty) || 0), 0)) * 100) / 100;
+
+  const back = document.createElement('div');
+  back.className = 'wobx-modal-back';
+  back.style.zIndex = 10001;
+
+  function render() {
+    const rem = remainder();
+    const valid = rem >= 0 && parts.slice(0, -1).every(p => (Number(p.qty) || 0) > 0) && parts.every(p => p.trade);
+    const bodyRows = parts.map((p, i) => {
+      const isLast = i === parts.length - 1;
+      const qv = isLast ? rem : (Number(p.qty) || 0);
+      const amt = origQty > 0 ? origTotal * qv / origQty : 0;
+      return `
+        <tr>
+          <td style="padding:6px;">Part ${i + 1}${isLast ? ' <span style="color:var(--muted);font-size:11px;">(auto)</span>' : ''}</td>
+          <td style="padding:6px;"><input type="number" class="split-qty" data-i="${i}" value="${qv}" ${isLast ? 'readonly' : ''} step="0.01" min="0" style="width:90px;padding:6px 8px;border-radius:6px;border:1.5px solid ${isLast ? 'var(--line)' : 'var(--navy)'};font-size:12px;${isLast ? 'background:#f3f5f9;color:var(--muted);' : ''}"> <span style="font-size:11px;color:var(--muted);">${esc(unitLbl)}</span></td>
+          <td style="padding:6px;text-align:right;color:var(--muted);font-size:12px;">${usdCompact(amt)}</td>
+          <td style="padding:6px;">${tradeSelect(p.trade, i)}</td>
+          <td style="padding:6px;">${(!isLast && parts.length > 2) ? `<button class="split-del" data-i="${i}" title="Remove" style="background:none;border:none;color:var(--red);cursor:pointer;font-size:14px;">✕</button>` : ''}</td>
+        </tr>`;
+    }).join('');
+    back.innerHTML = `
+      <div class="wobx-modal" style="max-width:640px;">
+        <div class="wobx-modal-head">
+          <div>
+            <h3>✂ Split line across crews / WOs</h3>
+            <div class="wobx-modal-sub">${esc(row.code || '')} — ${esc(row.description || '')} · ${origQty} ${esc(unitLbl)} · ${usdCompact(origTotal)}</div>
+          </div>
+          <button class="wobx-modal-close" id="split_close">×</button>
+        </div>
+        <div class="wobx-modal-body">
+          <table style="width:100%;border-collapse:collapse;font-size:12px;">
+            <thead><tr style="color:var(--muted);font-size:10px;text-transform:uppercase;">
+              <th style="text-align:left;padding:6px;">Part</th>
+              <th style="text-align:left;padding:6px;">Qty</th>
+              <th style="text-align:right;padding:6px;">Xact $</th>
+              <th style="text-align:left;padding:6px;">Trade / WO</th><th></th>
+            </tr></thead>
+            <tbody>${bodyRows}</tbody>
+          </table>
+          <div style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
+            <button id="split_add" style="background:none;border:1px solid var(--line);border-radius:6px;padding:5px 10px;font-size:12px;cursor:pointer;">+ Add crew/part</button>
+            <div style="font-size:12px;${rem < 0 ? 'color:var(--red);font-weight:700;' : 'color:var(--green);font-weight:600;'}">${rem < 0 ? `Over by ${Math.abs(rem)} ${esc(unitLbl)}` : `Balances to ${origQty} ${esc(unitLbl)} ✓`}</div>
+          </div>
+          <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end;">
+            <button id="split_cancel" class="wobx-modal-done">Cancel</button>
+            <button id="split_save" class="wobx-modal-convert" ${valid ? '' : 'disabled'} style="${valid ? '' : 'opacity:.5;cursor:not-allowed;'}">Split into ${parts.length} parts →</button>
+          </div>
+        </div>
+      </div>`;
+    wire();
+  }
+
+  function wire() {
+    back.querySelector('#split_close').onclick = () => back.remove();
+    back.querySelector('#split_cancel').onclick = () => back.remove();
+    back.onclick = (e) => { if (e.target === back) back.remove(); };
+    back.querySelector('#split_add').onclick = () => { parts.splice(parts.length - 1, 0, { qty: 0, trade: parts[0].trade }); render(); };
+    back.querySelectorAll('.split-qty').forEach(inp => {
+      inp.onchange = () => { const i = +inp.dataset.i; if (i < parts.length - 1) { parts[i].qty = Math.max(0, parseFloat(inp.value) || 0); render(); } };
+    });
+    back.querySelectorAll('.split-trade').forEach(sel => { sel.onchange = () => { parts[+sel.dataset.i].trade = sel.value; }; });
+    back.querySelectorAll('.split-del').forEach(b => { b.onclick = () => { parts.splice(+b.dataset.i, 1); render(); }; });
+    back.querySelector('#split_save').onclick = doSave;
+  }
+
+  async function doSave() {
+    const rem = remainder();
+    if (rem < 0) { toast('Parts exceed the original — reduce one.', true); return; }
+    const finalParts = parts.map((p, i) => ({ qty: i === parts.length - 1 ? rem : (Number(p.qty) || 0), trade: p.trade }));
+    if (finalParts.some(p => p.qty <= 0)) { toast('Every part needs more than 0.', true); return; }
+    const tbl = { material: 'wo_builder_component_materials', labor: 'wo_builder_component_labor', equipment: 'wo_builder_component_equipment' }[kind];
+    const group = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('split-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+    const n = finalParts.length;
+    const inserts = finalParts.map((p, i) => {
+      const o = {
+        upload_id: row.upload_id,
+        code: row.code,
+        description: (row.description || '') + ` (split ${i + 1}/${n})`,
+        unit: row.unit,
+        unit_price: row.unit_price,
+        trade_category: p.trade,
+        is_unassigned: false,
+        split_group_id: group,
+        total: Math.round(origTotal * p.qty / origQty * 100) / 100,
+      };
+      o[qtyField] = p.qty;
+      return o;
+    });
+    const saveBtn = back.querySelector('#split_save');
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Splitting…'; }
+    const { error: insErr } = await sb.from(tbl).insert(inserts);
+    if (insErr) { toast('Split failed: ' + insErr.message, true); if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Split'; } return; }
+    await sb.from(tbl).delete().eq('id', row.id);
+    back.remove();
+    await loadWoBudget();
+    if (typeof refreshBudgetSummary === 'function') await refreshBudgetSummary();
+    closeWoDetailModal();
+    renderTabContent();
+    setTimeout(() => openWoDetailModal(tradeKey, tradeLabel), 50);
+    toast(`Split into ${n} parts ✓`);
+  }
+
+  document.body.appendChild(back);
+  render();
+}
+
 function openJgMaterialsModal() {
   if (!state.woBudget) return;
   closeWoDetailModal();
