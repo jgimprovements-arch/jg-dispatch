@@ -6428,7 +6428,7 @@ function renderDetailSection(title, kind, rows, isUnassigned, mode, tradeDefault
                     }).join('')}
                     <option value="__new_trade__" style="font-style:italic;color:var(--orange);">+ New trade…</option>
                   </select>
-                  ${kind !== 'item' ? `<button class="wobx-split-btn" data-kind="${kind}" data-id="${esc(r.id)}" title="Split this line across crews / WOs" style="margin-left:6px;background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;padding:2px 7px;font-size:12px;line-height:1;">✂</button>` : ''}
+                  ${kind !== 'item' ? `<button class="wobx-split-btn" data-kind="${kind}" data-id="${esc(r.id)}" title="${r.split_group_id ? 'Edit this split' : 'Split this line across crews / WOs'}" style="margin-left:6px;background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;padding:2px 7px;font-size:12px;line-height:1;">✂</button>${r.split_group_id ? `<button class="wobx-merge-btn" data-kind="${kind}" data-group="${esc(r.split_group_id)}" title="Merge these split parts back into one line" style="margin-left:4px;background:none;border:1px solid var(--line);border-radius:6px;cursor:pointer;padding:2px 7px;font-size:12px;line-height:1;">⟲</button>` : ''}` : ''}
                 </td>
               </tr>
             `;
@@ -6786,6 +6786,12 @@ function wireWoDetailModal(tradeKey) {
     btn.addEventListener('click', (e) => {
       e.stopPropagation();
       openWoSplitModal(btn.dataset.kind, btn.dataset.id, tradeKey, MERGED_TRADE_GROUPS[tradeKey]?.label || tradeKey);
+    });
+  });
+  document.querySelectorAll('.wobx-merge-btn').forEach(btn => {
+    btn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      mergeSplitGroup(btn.dataset.kind, btn.dataset.group, tradeKey, MERGED_TRADE_GROUPS[tradeKey]?.label || tradeKey);
     });
   });
 
@@ -7321,17 +7327,27 @@ async function moveCoBucketItemsToWo(itemIds, targetWoId, targetTradeCategory, w
 function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
   if (kind === 'item') { toast('Splitting applies to labor / material / equipment lines.', true); return; }
   const bucketKey = kind === 'material' ? 'materials' : (kind === 'labor' ? 'labor' : 'equipment');
-  const row = ((state.woBudget && state.woBudget[bucketKey]) || []).find(r => String(r.id) === String(rowId));
+  const allRows = (state.woBudget && state.woBudget[bucketKey]) || [];
+  const row = allRows.find(r => String(r.id) === String(rowId));
   if (!row) { toast('Line not found.', true); return; }
   const qtyField = kind === 'labor' ? 'hours' : 'quantity';
-  const origQty = Number(row[qtyField]) || 0;
-  const origTotal = Number(row.total) || 0;
   const unitLbl = kind === 'labor' ? 'hrs' : (row.unit || 'units');
+  const stripSplitSuffix = (d) => String(d || '').replace(/\s*\(split\s+\d+\/\d+\)\s*$/i, '');
+
+  // If the clicked line is already a split part, edit the WHOLE group in place
+  // (rebalance across all its parts) instead of re-splitting a single part.
+  const existingGroup = row.split_group_id || null;
+  const groupRows = existingGroup ? allRows.filter(r => r.split_group_id === existingGroup) : [row];
+  const deleteIds = groupRows.map(r => r.id);
+  const baseRow = groupRows[0];
+  const baseDesc = stripSplitSuffix(baseRow.description);
+  const origQty = groupRows.reduce((s, r) => s + (Number(r[qtyField]) || 0), 0);
+  const origTotal = groupRows.reduce((s, r) => s + (Number(r.total) || 0), 0);
   if (origQty <= 0) { toast('This line has no quantity to split.', true); return; }
 
   const rollup = (typeof computeTradeRollup === 'function') ? computeTradeRollup(state.woBudget) : [];
   const tradeKeys = rollup.filter(t => !t.isSynthetic).map(t => t.category);
-  if (!tradeKeys.length) tradeKeys.push(row.trade_category || 'general');
+  if (!tradeKeys.length) tradeKeys.push(baseRow.trade_category || 'general');
 
   function tradeSelect(selVal, idx) {
     const opts = tradeKeys.map(key => {
@@ -7342,11 +7358,14 @@ function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
     return `<select class="split-trade" data-i="${idx}" style="padding:6px 8px;border-radius:6px;border:1.5px solid var(--line);font-size:12px;min-width:150px;">${opts}</select>`;
   }
 
-  // parts: all but the last are editable; the last is the auto-balanced remainder
-  let parts = [
-    { qty: Math.round((origQty / 2) * 100) / 100, trade: row.trade_category || tradeKeys[0] },
-    { qty: 0, trade: tradeKeys[0] },
-  ];
+  // parts: all but the last are editable; the last is the auto-balanced remainder.
+  // Editing an existing group pre-loads its current parts for rebalancing.
+  let parts = (existingGroup && groupRows.length >= 2)
+    ? groupRows.map(r => ({ qty: Math.round((Number(r[qtyField]) || 0) * 100) / 100, trade: r.trade_category }))
+    : [
+        { qty: Math.round((origQty / 2) * 100) / 100, trade: baseRow.trade_category || tradeKeys[0] },
+        { qty: 0, trade: tradeKeys[0] },
+      ];
   const remainder = () => Math.round((origQty - parts.slice(0, -1).reduce((s, p) => s + (Number(p.qty) || 0), 0)) * 100) / 100;
 
   const back = document.createElement('div');
@@ -7373,8 +7392,8 @@ function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
       <div class="wobx-modal" style="max-width:640px;">
         <div class="wobx-modal-head">
           <div>
-            <h3>✂ Split line across crews / WOs</h3>
-            <div class="wobx-modal-sub">${esc(row.code || '')} — ${esc(row.description || '')} · ${origQty} ${esc(unitLbl)} · ${usdCompact(origTotal)}</div>
+            <h3>✂ ${existingGroup ? 'Edit split' : 'Split line'} across crews / WOs</h3>
+            <div class="wobx-modal-sub">${esc(baseRow.code || '')} — ${esc(baseDesc)} · ${origQty} ${esc(unitLbl)} · ${usdCompact(origTotal)}${existingGroup ? ' · editing split' : ''}</div>
           </div>
           <button class="wobx-modal-close" id="split_close">×</button>
         </div>
@@ -7394,7 +7413,7 @@ function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
           </div>
           <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end;">
             <button id="split_cancel" class="wobx-modal-done">Cancel</button>
-            <button id="split_save" class="wobx-modal-convert" ${valid ? '' : 'disabled'} style="${valid ? '' : 'opacity:.5;cursor:not-allowed;'}">Split into ${parts.length} parts →</button>
+            <button id="split_save" class="wobx-modal-convert" ${valid ? '' : 'disabled'} style="${valid ? '' : 'opacity:.5;cursor:not-allowed;'}">${existingGroup ? 'Save' : 'Split into'} ${parts.length} parts →</button>
           </div>
         </div>
       </div>`;
@@ -7420,15 +7439,15 @@ function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
     const finalParts = parts.map((p, i) => ({ qty: i === parts.length - 1 ? rem : (Number(p.qty) || 0), trade: p.trade }));
     if (finalParts.some(p => p.qty <= 0)) { toast('Every part needs more than 0.', true); return; }
     const tbl = { material: 'wo_builder_component_materials', labor: 'wo_builder_component_labor', equipment: 'wo_builder_component_equipment' }[kind];
-    const group = (typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('split-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8));
+    const group = existingGroup || ((typeof crypto !== 'undefined' && crypto.randomUUID) ? crypto.randomUUID() : ('split-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8)));
     const n = finalParts.length;
     const inserts = finalParts.map((p, i) => {
       const o = {
-        upload_id: row.upload_id,
-        code: row.code,
-        description: (row.description || '') + ` (split ${i + 1}/${n})`,
-        unit: row.unit,
-        unit_price: row.unit_price,
+        upload_id: baseRow.upload_id,
+        code: baseRow.code,
+        description: baseDesc + ` (split ${i + 1}/${n})`,
+        unit: baseRow.unit,
+        unit_price: baseRow.unit_price,
         trade_category: p.trade,
         is_unassigned: false,
         split_group_id: group,
@@ -7438,21 +7457,64 @@ function openWoSplitModal(kind, rowId, tradeKey, tradeLabel) {
       return o;
     });
     const saveBtn = back.querySelector('#split_save');
-    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Splitting…'; }
+    if (saveBtn) { saveBtn.disabled = true; saveBtn.textContent = 'Saving…'; }
+    // Insert the new parts first, then remove the originals (the whole group if editing).
     const { error: insErr } = await sb.from(tbl).insert(inserts);
-    if (insErr) { toast('Split failed: ' + insErr.message, true); if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Split'; } return; }
-    await sb.from(tbl).delete().eq('id', row.id);
+    if (insErr) { toast('Split failed: ' + insErr.message, true); if (saveBtn) { saveBtn.disabled = false; saveBtn.textContent = 'Save'; } return; }
+    await sb.from(tbl).delete().in('id', deleteIds);
     back.remove();
     await loadWoBudget();
     if (typeof refreshBudgetSummary === 'function') await refreshBudgetSummary();
     closeWoDetailModal();
     renderTabContent();
     setTimeout(() => openWoDetailModal(tradeKey, tradeLabel), 50);
-    toast(`Split into ${n} parts ✓`);
+    toast(existingGroup ? `Updated split — ${n} parts ✓` : `Split into ${n} parts ✓`);
   }
 
   document.body.appendChild(back);
   render();
+}
+
+// Recombine all parts of a split group back into a single component line.
+function mergeSplitGroup(kind, groupId, tradeKey, tradeLabel) {
+  if (!groupId) return;
+  const bucketKey = kind === 'material' ? 'materials' : (kind === 'labor' ? 'labor' : 'equipment');
+  const groupRows = ((state.woBudget && state.woBudget[bucketKey]) || []).filter(r => r.split_group_id === groupId);
+  if (!groupRows.length) { toast('Nothing to merge.', true); return; }
+  if (!confirm(`Merge ${groupRows.length} split part${groupRows.length === 1 ? '' : 's'} back into one line?`)) return;
+  const qtyField = kind === 'labor' ? 'hours' : 'quantity';
+  const base = groupRows[0];
+  const baseDesc = String(base.description || '').replace(/\s*\(split\s+\d+\/\d+\)\s*$/i, '');
+  const sumQty = groupRows.reduce((s, r) => s + (Number(r[qtyField]) || 0), 0);
+  const sumTotal = groupRows.reduce((s, r) => s + (Number(r.total) || 0), 0);
+  // The merged line takes the trade that holds the largest share of the quantity.
+  const byTrade = {};
+  groupRows.forEach(r => { byTrade[r.trade_category] = (byTrade[r.trade_category] || 0) + (Number(r[qtyField]) || 0); });
+  const mergedTrade = Object.keys(byTrade).sort((a, b) => byTrade[b] - byTrade[a])[0] || base.trade_category;
+  const tbl = { material: 'wo_builder_component_materials', labor: 'wo_builder_component_labor', equipment: 'wo_builder_component_equipment' }[kind];
+  const merged = {
+    upload_id: base.upload_id,
+    code: base.code,
+    description: baseDesc,
+    unit: base.unit,
+    unit_price: base.unit_price,
+    trade_category: mergedTrade,
+    is_unassigned: false,
+    split_group_id: null,
+    total: Math.round(sumTotal * 100) / 100,
+  };
+  merged[qtyField] = Math.round(sumQty * 100) / 100;
+  (async () => {
+    const { error: insErr } = await sb.from(tbl).insert([merged]);
+    if (insErr) { toast('Merge failed: ' + insErr.message, true); return; }
+    await sb.from(tbl).delete().in('id', groupRows.map(r => r.id));
+    await loadWoBudget();
+    if (typeof refreshBudgetSummary === 'function') await refreshBudgetSummary();
+    closeWoDetailModal();
+    renderTabContent();
+    setTimeout(() => openWoDetailModal(tradeKey, tradeLabel), 50);
+    toast('Merged back into one line ✓');
+  })();
 }
 
 function openJgMaterialsModal() {
