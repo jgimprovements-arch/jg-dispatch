@@ -10171,25 +10171,59 @@ function renderWorkOrdersTab() {
     a.name.toLowerCase().localeCompare(b.name.toLowerCase())
   );
 
-  const rows = sortedAssignees.map(a => {
-    const matchingWos = a.type === 'sub'
-      ? wos.filter(w => w.sub_id === a.id)
-      : wos.filter(w => w.employee_id === a.id);
-    const active = matchingWos.find(w => ['sent','signed','draft','awaiting_selections','converted_to_po','invoice_received'].includes(w.status));
-    const sm = WO_STATUS_META[active?.status] || null;
+  // A WO is "live" (gets its own card) when it's in an in-flight status.
+  // superseded / cancelled stay archived behind the History button.
+  const LIVE_WO_STATUSES = ['sent', 'signed', 'draft', 'awaiting_selections', 'converted_to_po', 'invoice_received'];
+
+  // Short scope label so two WOs for the same contractor are distinguishable
+  // (e.g. "Roofing" vs "Siding"). Falls back to parsing the scope text.
+  const woScopeLabel = (wo) => {
+    const cats = Array.isArray(wo.consolidated_trade_categories) ? wo.consolidated_trade_categories : [];
+    if (cats.length) return cats.map(c => (typeof MERGED_TRADE_GROUPS !== 'undefined' && MERGED_TRADE_GROUPS[c] && MERGED_TRADE_GROUPS[c].label) || c).join(', ');
+    const m = (wo.scope_text || '').match(/Trades?:\s*([^\n]+)/i);
+    return m ? m[1].trim() : null;
+  };
+
+  // One card for one live WO — all actions bound to THIS wo.id so it resends
+  // and edits independently of the contractor's other WOs.
+  const woCard = (a, wo, matchingWos) => {
+    const sm = WO_STATUS_META[wo.status] || WO_STATUS_META.draft;
     const icon = a.type === 'carpenter' ? '👷' : '🏢';
     const typeLabel = a.type === 'carpenter' ? 'JG Carpenter' : 'Subcontractor';
-    // Whether the active WO has been signed (or progressed past it). Drives
-    // the "View Signed Agreement" button — only meaningful when there's a
-    // signature to view.
-    const activeIsSigned = active && ['signed','converted_to_po','invoice_received'].includes(active.status);
-    // Selections workflow checkbox — only shown when an active WO exists
-    const selCb = active
-      ? `<label class="sel-cb-wrap" title="When on, sub fills in material selections via the customer-facing portal before work begins">
-          <input type="checkbox" data-wo-sel-cb="${active.id}" ${active.uses_selections_workflow ? 'checked' : ''}>
+    const isSigned = ['signed', 'converted_to_po', 'invoice_received'].includes(wo.status);
+    const scope = woScopeLabel(wo);
+    const amt = (wo.total_amount != null) ? ' · $' + Number(wo.total_amount).toLocaleString(undefined, { maximumFractionDigits: 0 }) : '';
+    const selCb = `<label class="sel-cb-wrap" title="When on, sub fills in material selections via the customer-facing portal before work begins">
+          <input type="checkbox" data-wo-sel-cb="${wo.id}" ${wo.uses_selections_workflow ? 'checked' : ''}>
           <span>Material Selections</span>
-        </label>`
-      : '';
+        </label>`;
+    return `
+      <div class="wo-sub-row">
+        <div class="wo-sub-info">
+          <div class="wo-sub-name">${icon} ${esc(a.name)} <span class="wo-sub-type">${typeLabel}</span></div>
+          ${scope ? `<div class="wo-sub-contact"><b>${esc(scope)}</b>${amt}</div>` : (amt ? `<div class="wo-sub-contact">Work Order${amt}</div>` : '')}
+          ${a.contact || a.email ? `<div class="wo-sub-contact">${esc(a.contact)}${a.contact && a.email ? ' · ' : ''}${esc(a.email)}</div>` : ''}
+        </div>
+        <div class="wo-sub-status">
+          <span class="wo-status-pill" style="background:${sm.bg};color:${sm.color};">${sm.label}${wo.signed_at ? ' · ' + new Date(wo.signed_at).toLocaleDateString() : ''}</span>
+        </div>
+        <div class="wo-sub-actions">
+          ${selCb}
+          ${wo.uses_selections_workflow ? `<button class="btn" data-wo-act="open-selections" data-wo-id="${wo.id}">📋 Selections</button>` : ''}
+          ${a.type === 'sub' ? `<button class="btn ghost" data-wo-act="add-selection" data-wo-id="${wo.id}" data-sub-id="${a.id}" title="Add a material selection to this WO">+ Selection</button>` : ''}
+          <button class="btn" data-wo-act="view-items" data-wo-id="${wo.id}" title="View line items in this Work Order">📋 Items</button>
+          ${isSigned ? `<button class="btn" data-wo-act="view-signed" data-wo-id="${wo.id}" title="Open the signed agreement in a new tab">📄 Signed Agreement</button>` : ''}
+          <button class="btn" data-wo-act="open" data-wo-id="${wo.id}">${wo.status === 'draft' ? '✎ Continue' : 'View'}</button>
+          <button class="btn ghost" data-wo-act="delete" data-wo-id="${wo.id}" title="Delete this Work Order" style="color:var(--red);border-color:var(--red);">🗑</button>
+          ${matchingWos.length > 1 ? `<button class="btn ghost" data-wo-act="history" data-${a.type === 'sub' ? 'sub' : 'employee'}-id="${a.id}">History (${matchingWos.length})</button>` : ''}
+        </div>
+      </div>`;
+  };
+
+  // The "no live WO yet" card — keeps the Create / remove / history affordances.
+  const noWoCard = (a, matchingWos) => {
+    const icon = a.type === 'carpenter' ? '👷' : '🏢';
+    const typeLabel = a.type === 'carpenter' ? 'JG Carpenter' : 'Subcontractor';
     return `
       <div class="wo-sub-row">
         <div class="wo-sub-info">
@@ -10197,33 +10231,27 @@ function renderWorkOrdersTab() {
           ${a.contact || a.email ? `<div class="wo-sub-contact">${esc(a.contact)}${a.contact && a.email ? ' · ' : ''}${esc(a.email)}</div>` : ''}
         </div>
         <div class="wo-sub-status">
-          ${active
-            ? `<span class="wo-status-pill" style="background:${sm.bg};color:${sm.color};">${sm.label}${active.signed_at ? ' · ' + new Date(active.signed_at).toLocaleDateString() : ''}</span>`
-            : `<span class="wo-status-pill" style="background:rgba(214,69,69,.10);color:var(--red);">⚠ No Work Order</span>`}
+          <span class="wo-status-pill" style="background:rgba(214,69,69,.10);color:var(--red);">⚠ No Work Order</span>
         </div>
         <div class="wo-sub-actions">
-          ${selCb}
-          ${active && active.uses_selections_workflow
-            ? `<button class="btn" data-wo-act="open-selections" data-wo-id="${active.id}">📋 Selections</button>`
-            : ''}
-          ${active && a.type === 'sub'
-            ? `<button class="btn ghost" data-wo-act="add-selection" data-wo-id="${active.id}" data-sub-id="${a.id}" title="Add a material selection to this WO">+ Selection</button>`
-            : ''}
-          ${active
-            ? `<button class="btn" data-wo-act="view-items" data-wo-id="${active.id}" title="View line items in this Work Order">📋 Items</button>
-               ${activeIsSigned ? `<button class="btn" data-wo-act="view-signed" data-wo-id="${active.id}" title="Open the signed agreement in a new tab">📄 Signed Agreement</button>` : ''}
-               <button class="btn" data-wo-act="open" data-wo-id="${active.id}">${active.status === 'draft' ? '✎ Continue' : 'View'}</button>
-               <button class="btn ghost" data-wo-act="delete" data-wo-id="${active.id}" title="Delete this Work Order" style="color:var(--red);border-color:var(--red);">🗑</button>`
-            : a.type === 'sub'
-              ? `<button class="btn primary" data-wo-act="create" data-sub-id="${a.id}">+ Create WO</button>`
-              : `<span class="wo-no-create-hint">Create from WO Builder</span>`}
-          ${matchingWos.length > 1 ? `<button class="btn ghost" data-wo-act="history" data-${a.type === 'sub' ? 'sub' : 'employee'}-id="${a.id}">History (${matchingWos.length})</button>` : ''}
-          ${!active && !matchingWos.length
-            ? `<button class="btn ghost" data-wo-act="remove-assignee" data-assignee-type="${a.type}" data-assignee-id="${a.id}" title="Remove from this project's Work Orders" style="color:var(--red);border-color:var(--red);">✕ Remove</button>`
-            : ''}
+          ${a.type === 'sub'
+            ? `<button class="btn primary" data-wo-act="create" data-sub-id="${a.id}">+ Create WO</button>`
+            : `<span class="wo-no-create-hint">Create from WO Builder</span>`}
+          ${matchingWos.length ? `<button class="btn ghost" data-wo-act="history" data-${a.type === 'sub' ? 'sub' : 'employee'}-id="${a.id}">History (${matchingWos.length})</button>` : ''}
+          ${!matchingWos.length ? `<button class="btn ghost" data-wo-act="remove-assignee" data-assignee-type="${a.type}" data-assignee-id="${a.id}" title="Remove from this project's Work Orders" style="color:var(--red);border-color:var(--red);">✕ Remove</button>` : ''}
         </div>
-      </div>
-    `;
+      </div>`;
+  };
+
+  const rows = sortedAssignees.map(a => {
+    const matchingWos = a.type === 'sub'
+      ? wos.filter(w => w.sub_id === a.id)
+      : wos.filter(w => w.employee_id === a.id);
+    const liveWos = matchingWos
+      .filter(w => LIVE_WO_STATUSES.includes(w.status))
+      .sort((x, y) => (new Date(x.created_at || 0) - new Date(y.created_at || 0)) || ((x.version || 0) - (y.version || 0)));
+    if (!liveWos.length) return noWoCard(a, matchingWos);
+    return liveWos.map(wo => woCard(a, wo, matchingWos)).join('');
   }).join('');
 
   return rollupHtml + builderHtml + consolidationHtml + coCollapsed + `
@@ -10231,7 +10259,7 @@ function renderWorkOrdersTab() {
       <div class="wo-header">
         <div>
           <h3>Work Orders</h3>
-          <p>One master Work Order per assignee. Auto-built from approved selections, assigned phases, and the WO Builder.</p>
+          <p>One card per live Work Order — a contractor with two WOs (e.g. Roofing and Siding) shows two cards, so you can resend and edit each separately. Superseded/cancelled WOs live under History.</p>
         </div>
       </div>
       <div class="wo-list">
