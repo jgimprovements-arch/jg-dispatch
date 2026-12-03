@@ -146,6 +146,11 @@ function startApp(u){
 // ── REST helpers ─────────────────────────────────────────────
 function H(extra){ return Object.assign({apikey:SB_KEY, Authorization:'Bearer '+SB_KEY, 'Content-Type':'application/json'}, extra||{}); }
 async function sbGet(path){ const r = await fetch(SB_URL+'/rest/v1/'+path, {headers:H()}); if(!r.ok) throw new Error(await r.text()); return r.json(); }
+async function sbGetAll(path){ // paginate past PostgREST's 1000-row cap
+  let out=[], from=0; const page=1000;
+  for(;;){ const rows=await sbGet(path+(path.includes('?')?'&':'?')+'limit='+page+'&offset='+from); if(!rows||!rows.length) break; out=out.concat(rows); if(rows.length<page) break; from+=page; }
+  return out;
+}
 async function sbPost(path, body){ const r = await fetch(SB_URL+'/rest/v1/'+path, {method:'POST', headers:H({Prefer:'return=minimal'}), body:JSON.stringify(body)}); if(!r.ok) throw new Error(await r.text()); return true; }
 async function sbPatch(path, body){ const r = await fetch(SB_URL+'/rest/v1/'+path, {method:'PATCH', headers:H({Prefer:'return=minimal'}), body:JSON.stringify(body)}); if(!r.ok) throw new Error(await r.text()); return true; }
 
@@ -153,7 +158,7 @@ function toast(msg, err){ const t=document.getElementById('toast'); t.textConten
 function esc(s){ return String(s==null?'':s).replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c])); }
 
 // ── State ────────────────────────────────────────────────────
-const STATE = { subs:[], ratings:[], centroids:null, ref:null, refLabel:'' };
+const STATE = { subs:[], ratings:[], wos:[], projs:{}, centroids:null, ref:null, refLabel:'' };
 
 // ── Geo ──────────────────────────────────────────────────────
 function haversineMi(a, b){
@@ -166,6 +171,21 @@ function centroidFor(zip){ if(!STATE.centroids||!zip) return null; const z=Strin
 function distanceMi(sub){ if(!STATE.ref) return null; const c=centroidFor(sub.zip); return c? haversineMi(STATE.ref, c) : null; }
 
 // ── Rating aggregation ───────────────────────────────────────
+// ── Jobs assigned (from work orders) ─────────────────────────
+const LIVE_WO = ['draft','awaiting_selections','sent','signed','converted_to_po','invoice_received'];
+function jobsFor(subId){
+  const ws = STATE.wos.filter(w => String(w.sub_id) === String(subId) && w.project_id);
+  const allProj = new Set(ws.map(w => String(w.project_id)));          // every job ever assigned
+  const curIds = new Set();                                            // active job + live WO
+  ws.forEach(w => {
+    if(!LIVE_WO.includes(w.status)) return;
+    const p = STATE.projs[String(w.project_id)];
+    if(p && p.current) curIds.add(String(w.project_id));
+  });
+  const current = [...curIds].map(id => ({ id, name: (STATE.projs[id] && STATE.projs[id].name) || 'Job' }));
+  return { total: allProj.size, current };
+}
+
 function aggFor(subId){
   const rs = STATE.ratings.filter(r=>r.sub_id===subId);
   const up = rs.filter(r=>r.thumb==='up').length;
@@ -206,11 +226,26 @@ async function loadCentroids(){
 }
 async function loadData(){
   try {
-    const [subs, ratings] = await Promise.all([
+    const [subs, ratings, wos] = await Promise.all([
       sbGet('rebuild_subs?select=*&order=company_name.asc'),
       sbGet('rebuild_sub_ratings?select=sub_id,thumb,note,rater_name,rater_email,created_at&order=created_at.desc'),
+      sbGetAll('rebuild_work_orders?select=sub_id,project_id,status'),
     ]);
     STATE.subs = subs||[]; STATE.ratings = ratings||[];
+    STATE.wos = (wos||[]).filter(w => w.sub_id && w.project_id);
+    // Pull the projects those WOs reference (names + whether each is still active).
+    const pids = [...new Set(STATE.wos.map(w => String(w.project_id)))];
+    STATE.projs = {};
+    for(let i=0;i<pids.length;i+=100){
+      const chunk = pids.slice(i,i+100);
+      const rows = await sbGet('rebuild_projects?select=id,albi_job_number,customer_name,albi_status_normalized,deleted_at&id=in.('+chunk.join(',')+')');
+      (rows||[]).forEach(p=>{
+        STATE.projs[String(p.id)] = {
+          name: p.albi_job_number || p.customer_name || 'Job',
+          current: !p.deleted_at && !['close','lost'].includes(String(p.albi_status_normalized||'').toLowerCase()),
+        };
+      });
+    }
   } catch(e){ toast('Load failed: '+e.message, true); }
 }
 
@@ -258,7 +293,7 @@ function render(){
   });
 
   // attach computed
-  list.forEach(s=>{ s._agg=aggFor(s.id); s._dist=distanceMi(s); });
+  list.forEach(s=>{ s._agg=aggFor(s.id); s._dist=distanceMi(s); s._jobs=jobsFor(s.id); });
 
   const far = 1e9;
   list.sort((a,b)=>{
@@ -290,6 +325,14 @@ function cardHtml(s){
   const loc = [s.city, s.state].filter(Boolean).join(', ') + (s.zip?(' '+s.zip):'');
   const trades = (s.trades||[]).map(t=>`<span class="chip">${esc(t)}</span>`).join('');
   const contact = [s.primary_contact, s.phone, s.email].filter(Boolean).map((v,i)=> i===1?`<a href="tel:${esc(v)}">${esc(v)}</a>`: (i===2?`<a href="mailto:${esc(v)}">${esc(v)}</a>`:esc(v))).join(' · ');
+  const j = s._jobs || {total:0, current:[]};
+  const curChips = j.current.slice(0,4).map(c=>`<a class="jobchip" href="rebuild.html#p=${encodeURIComponent(c.id)}&t=workorders" target="_blank" title="Open ${esc(c.name)}">${esc(c.name)}</a>`).join('');
+  const moreCur = j.current.length>4 ? `<span class="jobmore">+${j.current.length-4}</span>` : '';
+  const jobsBlock = `
+    <div class="jobs">
+      <div class="jobs-cur">${j.current.length ? `🔧 <b>${j.current.length}</b> active: ${curChips}${moreCur}` : '<span class="nojob">No active jobs</span>'}</div>
+      <div class="jobs-tot">${j.total} total job${j.total===1?'':'s'} assigned all-time</div>
+    </div>`;
   const reviews = a.reviews.length ? `
     <div class="reviews" id="rev-${s.id}">
       ${a.reviews.slice(0,20).map(r=>`<div class="review"><span class="r-h">${r.thumb==='up'?'👍':'👎'} ${esc(r.rater_name||r.rater_email||'PM')}</span> <span style="color:var(--muted)">· ${new Date(r.created_at).toLocaleDateString()}</span>${r.note?`<div>${esc(r.note)}</div>`:''}</div>`).join('')}
