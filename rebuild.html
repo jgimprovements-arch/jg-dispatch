@@ -2330,6 +2330,26 @@ async function runAlbiSync(opts) {
       }
     }
 
+    // ── RESURRECT ───────────────────────────────────────────────────────
+    // Mirror of removal reconciliation: a project soft-deleted on an earlier
+    // sync (e.g. it briefly sat in a pre-active status) but seen again as an
+    // ACTIVE candidate this run is live — clear its deleted_at so it comes
+    // back. Without this, the upsert RPC updated the row every sync but never
+    // cleared deleted_at, so a re-qualified job stayed hidden forever.
+    if (seenIds.size) {
+      try {
+        const { data: deletedRows } = await sb.from('rebuild_projects')
+          .select('id, albi_project_id').not('deleted_at', 'is', null);
+        const revive = (deletedRows || []).filter(r => r.albi_project_id && seenIds.has(String(r.albi_project_id)));
+        if (revive.length) {
+          await sb.from('rebuild_projects')
+            .update({ deleted_at: null })
+            .in('id', revive.map(r => r.id));
+          summary.revived = revive.length;
+        }
+      } catch (e) { console.warn('resurrect skipped:', e); }
+    }
+
     // ── RECONCILE REMOVALS ──────────────────────────────────────────────
     // The sync above only ADDS and UPDATES. A job that was closed or deleted
     // in Albi simply stops coming back as an active candidate — but its row
@@ -2360,8 +2380,9 @@ async function runAlbiSync(opts) {
     }
 
     _lastSyncAt = Date.now();
-    if (!silent || summary.inserted || summary.removed || (summary.updated > 0 && !silent)) {
+    if (!silent || summary.inserted || summary.revived || summary.removed || (summary.updated > 0 && !silent)) {
       toast(`Synced: +${summary.inserted} new, ${summary.updated} updated`
+        + (summary.revived ? `, ${summary.revived} restored` : '')
         + (summary.removed ? `, ${summary.removed} removed` : ''));
     }
     await loadProjects();
