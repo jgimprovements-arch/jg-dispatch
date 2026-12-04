@@ -10219,6 +10219,7 @@ function renderWorkOrdersTab() {
         </div>
         <div class="wo-sub-status">
           <span class="wo-status-pill" style="background:${sm.bg};color:${sm.color};">${sm.label}${wo.signed_at ? ' · ' + new Date(wo.signed_at).toLocaleDateString() : ''}</span>
+          ${(!isSigned && wo.last_send_status) ? `<div style="font-size:10px;margin-top:3px;font-weight:700;color:${wo.last_send_status==='sent'?'var(--green)':'var(--red)'};"${wo.last_send_error?` title="${esc(wo.last_send_error)}"`:''}>${wo.last_send_status==='sent'?('✓ Emailed'+(wo.last_send_at?' '+new Date(wo.last_send_at).toLocaleDateString():'')):'⚠ Email failed'}</div>` : ''}
         </div>
         <div class="wo-sub-actions">
           ${selCb}
@@ -11215,7 +11216,11 @@ async function sendWorkOrderToSub(wo, woUrl) {
   const sub = wo.sub || state.subs.find(s => s.id === wo.sub_id);
   // Prefer override email entered in modal, fall back to sub profile email
   const toEmail = wo.sent_to_email || sub?.email;
-  if (!toEmail) { toast('No email on file — add one in the WO, or use 🔗 Copy sign link to send it manually', true); return { ok: false, error: 'no-email' }; }
+  if (!toEmail) {
+    toast('No email on file — add one in the WO, or use 🔗 Copy sign link to send it manually', true);
+    await sb.from('rebuild_work_orders').update({ last_send_status: 'failed', last_send_at: new Date().toISOString(), last_send_error: 'No email on file' }).eq('id', wo.id);
+    return { ok: false, error: 'no-email' };
+  }
   const p = state.activeProject;
   // ─── CO Amendment flagging ───
   // When wo.version > 1 AND wo.source_co_id is set, this WO is a CO-driven
@@ -11252,6 +11257,7 @@ async function sendWorkOrderToSub(wo, woUrl) {
   } catch (e) {
     console.error('WO email send failed:', e);
     toast('⚠ Email did NOT send (' + (e.message || 'unknown') + ') — use 🔗 Copy sign link to deliver it manually', true);
+    await sb.from('rebuild_work_orders').update({ last_send_status: 'failed', last_send_at: new Date().toISOString(), last_send_error: String(e.message || 'send failed').slice(0, 300) }).eq('id', wo.id);
     return { ok: false, error: e.message || 'send failed', toEmail };
   }
   // Audit trail: log the WO send to the project message thread (previously untracked).
@@ -11268,6 +11274,7 @@ async function sendWorkOrderToSub(wo, woUrl) {
       sent_by_email: state.pmEmail,
     });
   } catch (e) { console.warn('WO message log failed:', e); }
+  await sb.from('rebuild_work_orders').update({ last_send_status: 'sent', last_send_at: new Date().toISOString(), last_send_error: null }).eq('id', wo.id);
   return { ok: true, toEmail };
 }
 
