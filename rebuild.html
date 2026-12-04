@@ -10225,6 +10225,7 @@ function renderWorkOrdersTab() {
           ${wo.uses_selections_workflow ? `<button class="btn" data-wo-act="open-selections" data-wo-id="${wo.id}">📋 Selections</button>` : ''}
           ${a.type === 'sub' ? `<button class="btn ghost" data-wo-act="add-selection" data-wo-id="${wo.id}" data-sub-id="${a.id}" title="Add a material selection to this WO">+ Selection</button>` : ''}
           <button class="btn" data-wo-act="view-items" data-wo-id="${wo.id}" title="View line items in this Work Order">📋 Items</button>
+          ${wo.accept_token && !isSigned ? `<button class="btn" data-wo-act="copy-link" data-wo-id="${wo.id}" title="Copy the sub's signing link to text or email them directly">🔗 Copy sign link</button>` : ''}
           ${isSigned ? `<button class="btn" data-wo-act="view-signed" data-wo-id="${wo.id}" title="Open the signed agreement in a new tab">📄 Signed Agreement</button>` : ''}
           <button class="btn" data-wo-act="open" data-wo-id="${wo.id}">${wo.status === 'draft' ? '✎ Continue' : 'View'}</button>
           <button class="btn ghost" data-wo-act="delete" data-wo-id="${wo.id}" title="Delete this Work Order" style="color:var(--red);border-color:var(--red);">🗑</button>
@@ -10941,7 +10942,7 @@ async function handleWoModalAction(act, wo, woUrl) {
     await sb.from('rebuild_work_orders').update(updates).eq('id', wo.id);
     // Merge updates into local wo so sendWorkOrderToSub sees the new email/amount
     const updatedWo = Object.assign({}, wo, updates);
-    await sendWorkOrderToSub(updatedWo, woUrl);
+    const sendRes = await sendWorkOrderToSub(updatedWo, woUrl);
     await sb.from('rebuild_work_order_history').insert({ work_order_id: wo.id, action: act === 'resend' ? 'reminded' : 'sent', actor: state.pmEmail });
     if (act === 'resend') {
       await sb.from('rebuild_work_orders').update({
@@ -10949,7 +10950,11 @@ async function handleWoModalAction(act, wo, woUrl) {
         last_reminder_at: new Date().toISOString(),
       }).eq('id', wo.id);
     }
-    toast(act === 'resend' ? 'Reminder sent' : 'Sent to sub');
+    // Only claim success when the mailer actually accepted it. On failure,
+    // sendWorkOrderToSub already surfaced a clear error toast + the Copy-link hint.
+    if (sendRes && sendRes.ok) {
+      toast(act === 'resend' ? 'Reminder sent ✓' : `Sent to sub ✓ — ${sendRes.toEmail}`);
+    }
     modal.classList.remove('on');
     await loadWorkOrders();
     renderDetail();
@@ -11186,7 +11191,7 @@ async function sendWorkOrderToSub(wo, woUrl) {
   const sendCheck = canSendExternal(state.activeProject);
   if (!sendCheck.ok) {
     alert('Cannot send work order:\n\n' + sendCheck.reason);
-    return;
+    return { ok: false, error: 'blocked: ' + sendCheck.reason };
   }
 
   // ─── Freeze the line-items breakdown to the WO row ────────────────
@@ -11210,7 +11215,7 @@ async function sendWorkOrderToSub(wo, woUrl) {
   const sub = wo.sub || state.subs.find(s => s.id === wo.sub_id);
   // Prefer override email entered in modal, fall back to sub profile email
   const toEmail = wo.sent_to_email || sub?.email;
-  if (!toEmail) { toast('No email on file — add one in the WO before sending'); return; }
+  if (!toEmail) { toast('No email on file — add one in the WO, or use 🔗 Copy sign link to send it manually', true); return { ok: false, error: 'no-email' }; }
   const p = state.activeProject;
   // ─── CO Amendment flagging ───
   // When wo.version > 1 AND wo.source_co_id is set, this WO is a CO-driven
@@ -11234,24 +11239,36 @@ async function sendWorkOrderToSub(wo, woUrl) {
     signoffName: state.pmName || 'JG Restoration',
     signoffPhone: p.albi_pm_phone || '(920) 428-4200',
   });
+  const subject = `Work Order${revisionTag} — ${p.albi_job_number || 'Project'} (please sign)`;
+  // Real delivery via the platform mailer — it returns success/failure, unlike the
+  // old no-cors Zapier fire-and-forget that reported "sent" even when nothing went.
   try {
-    await fetch(MESSAGE_HOOK, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        channel: 'email',
-        to_email: toEmail,
-        from_email: p.albi_pm_email || state.pmEmail || 'info@jg-restoration.com',
-        from_name: 'JG Restoration',
-        recipient_name: sub?.primary_contact || sub?.company_name || toEmail,
-        recipient_type: 'sub',
-        subject: `Work Order${revisionTag} — ${p.albi_job_number || 'Project'} (please sign)`,
-        body,
-        attachment_count: 0, attachment_urls: '',
-      }),
-      mode: 'no-cors',
+    await sendViaPlatformMailer({
+      from: p.albi_pm_email || state.pmEmail || 'info@jg-restoration.com',
+      to: toEmail,
+      subject,
+      html: body,
     });
-  } catch (e) { console.error('WO email send failed:', e); }
+  } catch (e) {
+    console.error('WO email send failed:', e);
+    toast('⚠ Email did NOT send (' + (e.message || 'unknown') + ') — use 🔗 Copy sign link to deliver it manually', true);
+    return { ok: false, error: e.message || 'send failed', toEmail };
+  }
+  // Audit trail: log the WO send to the project message thread (previously untracked).
+  try {
+    await sb.from('rebuild_messages').insert({
+      project_id: p.id,
+      direction: 'outbound', channel: 'email', status: 'sent',
+      subject,
+      body: `Work Order sent for signature to ${sub?.company_name || toEmail} — ${toEmail}`,
+      recipient_type: 'subcontractor',
+      recipient_name: sub?.company_name || sub?.primary_contact || '',
+      recipient_email: toEmail,
+      sent_by_name: state.pmName,
+      sent_by_email: state.pmEmail,
+    });
+  } catch (e) { console.warn('WO message log failed:', e); }
+  return { ok: true, toEmail };
 }
 
 // ─────────── FINANCIALS TAB ───────────
@@ -11881,6 +11898,16 @@ function wireWorkOrdersTab() {
         if (!wo.accept_token) { toast('No signing link on this WO yet'); return; }
         const url = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}wo.html?t=${wo.accept_token}`;
         window.open(url, '_blank');
+      }
+      else if (act === 'copy-link') {
+        const wo = (state.workOrders || []).find(w => w.id === btn.dataset.woId);
+        if (!wo) { toast('Work Order not found'); return; }
+        if (!wo.accept_token) { toast('No signing link yet — send the WO once to generate it'); return; }
+        const url = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}wo.html?t=${wo.accept_token}`;
+        (async () => {
+          try { await navigator.clipboard.writeText(url); toast('🔗 Sign link copied — paste it to the sub (text/email)'); }
+          catch(_) { window.prompt('Copy the sub’s signing link:', url); }
+        })();
       }
       else if (act === 'delete') {
         const woId = btn.dataset.woId;
