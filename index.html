@@ -787,7 +787,7 @@ let dragJob=null,dragSrc=null,dragPool=false,ph=null;
 
 // ── BOOT ──────────────────────────────────
 window.addEventListener('load', ()=>{
-  tick(); setInterval(tick,30000);
+  tick(); setInterval(tick,60000);
   document.getElementById('date-badge').textContent=
     new Date().toLocaleDateString('en-US',{weekday:'short',month:'short',day:'numeric',year:'numeric'});
   boot();
@@ -835,9 +835,12 @@ async function boot(){
     }
     _initBoardDatePicker();
     await loadClockedInJobs();
-    await loadJobAuditMaps();
     render();
     hideLoader();
+    // Audit glance-info is non-critical for first paint — load it in the background
+    // and re-render when it lands, so the board is usable immediately instead of
+    // blocking on a multi-thousand-row history pull.
+    loadJobAuditMaps().then(render).catch(function(e){ console.warn('[job-audit] deferred load failed', e); });
     // Wait for board state to fully restore before refreshing Albi
     // so snapshot captures the actual manual assignments
     setTimeout(silentAlbiRefresh, 5000);
@@ -1156,10 +1159,10 @@ let _jobTechHistory = {};  // { jobId: [techName, techName, ...] (most recent fi
 async function loadJobAuditMaps(){
   // Pull last 60 days of dispatcher actions and time entries.
   // 60 days is enough for almost any active job; older history isn't useful glance-info.
-  const cutoff = new Date(Date.now() - 60*86400000).toISOString();
+  const cutoff = new Date(Date.now() - 21*86400000).toISOString();
   try {
     // Last dispatcher action per job — INSERT/UPDATE actions only (DELETE removes the assignment row, less interesting on a still-existing card).
-    const histRes = await sbFetch('/rest/v1/dispatch_assignments_history_v2?changed_at=gte.' + cutoff + '&action=in.(INSERT,UPDATE,DELETE)&order=changed_at.desc&select=actor,action,new_data,old_data,changed_at&limit=2000');
+    const histRes = await sbFetch('/rest/v1/dispatch_assignments_history_v2?changed_at=gte.' + cutoff + '&action=in.(INSERT,UPDATE,DELETE)&order=changed_at.desc&select=actor,action,new_data,old_data,changed_at&limit=800');
     const dispatchMap = {};
     if (histRes && histRes.ok) {
       const rows = await histRes.json();
@@ -1184,7 +1187,7 @@ async function loadJobAuditMaps(){
     // Tech history per job — only the LAST tech who clocked in (with their clock-in time).
     // Used for scheduling: "Mike was on this Wed, keep him on it Thursday."
     // Sorted desc by clock_in, so the first entry per job_id wins.
-    const teRes = await sbFetch('/rest/v1/time_entries?job_id=not.is.null&clock_in=gte.' + cutoff + '&select=job_id,employee_name,clock_in&order=clock_in.desc&limit=5000');
+    const teRes = await sbFetch('/rest/v1/time_entries?job_id=not.is.null&clock_in=gte.' + cutoff + '&select=job_id,employee_name,clock_in&order=clock_in.desc&limit=2000');
     const techMap = {};
     if (teRes && teRes.ok) {
       const rows = await teRes.json();
@@ -1369,7 +1372,7 @@ function _initClockedInRealtime(){
 }
 
 // Periodic refresh as backup (in case realtime drops)
-setInterval(loadClockedInJobs, 30000);
+setInterval(loadClockedInJobs, 60000);
 
 
 // Strategy: full reconciliation — diff what's in memory vs what's in DB,
