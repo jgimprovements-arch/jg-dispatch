@@ -1,0 +1,255 @@
+/**
+ * JG Restoration — Shared Auth & Access Control
+ * =============================================
+ * ONE sign-in, ONE session, role-based page access. Loaded on every page
+ * (like sidebar.js), it replaces each page's bespoke login block.
+ *
+ * HOW A PAGE USES IT (3 small edits — see rollout notes):
+ *   1. In <head>, before the page's own scripts:  <script src="auth.js"></script>
+ *   2. Delete the page's inline jg-login overlay + jgGoogleCb/jgCheckAuth/jgShowLogin/jgHideLogin.
+ *   3. Replace the page's "DOMContentLoaded -> jgCheckAuth()" with:
+ *          window.JG_PAGE_INIT = initHub;   // or startApp / whatever the page's init fn is
+ *      auth.js fires it only after the user is authenticated AND allowed on this page.
+ *
+ * Fail-open for safety: a signed-in @jg-restoration.com user is never hard-locked
+ * out by a Supabase hiccup — only a role that genuinely lacks a page is denied.
+ */
+(function () {
+  'use strict';
+  if (window.__jgAuthLoaded) return;
+  window.__jgAuthLoaded = true;
+
+  // ══════════ CONFIG ══════════
+  var SB_URL = 'https://nuykvchgecpiuikoerze.supabase.co';
+  var SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s';
+  var HDR = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY };
+  var GOOGLE_CLIENT_ID = '209231675110-6id8vr3ehcocg4df7tvpc89jsmrvhogk.apps.googleusercontent.com';
+  var ADMIN_EMAILS = ['josh@jg-restoration.com', 'jgimprovements@gmail.com'];
+  var JG_KEY = 'jg_platform_user', JG_EXP = 'jg_platform_exp', SESSION_MS = 43200000; // 12h
+
+  // ── Which access key each page requires. 'base' = any signed-in person. ──
+  var PAGE_ACCESS = {
+    'hub.html': 'base', 'todos.html': 'base', 'timeclock.html': 'base',
+    'contacts.html': 'contacts',
+    'index.html': 'dispatch', 'rebuild.html': 'rebuild', 'subs.html': 'subs', 'vehicles.html': 'fleet',
+    'timeclock_admin.html': 'timeclock_admin', 'time_reports.html': 'time_reports',
+    'sales.html': 'sales',
+    'qa.html': 'qa', 'adjuster.html': 'adjuster', 'recon.html': 'recon', 'intelligence.html': 'intelligence',
+    'pm_dashboard.html': 'pm_performance',
+    'admin.html': 'admin'
+  };
+
+  // ── Role tag -> access keys. Roles are comma-separated ("Project Manager, Sales");
+  //    a person gets the UNION of every tag they hold. 'base' is implicit for all. ──
+  var ROLE_ACCESS = {
+    'Admin': ['*'],
+    'Office': ['contacts', 'dispatch', 'rebuild', 'subs', 'fleet', 'timeclock_admin', 'time_reports', 'sales', 'pm_performance'],
+    'Project Manager': ['contacts', 'dispatch', 'rebuild', 'subs', 'fleet', 'qa', 'adjuster', 'recon', 'intelligence', 'pm_performance'],
+    'Sales': ['contacts', 'sales', 'rebuild'],
+    'Estimator': ['contacts', 'rebuild', 'recon', 'adjuster', 'qa', 'intelligence'],
+    'Technician': [],
+    'Carpenter': []
+  };
+
+  var OFFICE_PHONE = '(920) 428-4200';
+
+  // ══════════ HELPERS ══════════
+  function pageFile() {
+    var p = window.location.pathname;
+    var f = p.substring(p.lastIndexOf('/') + 1) || 'index.html';
+    return f.split('?')[0].split('#')[0] || 'index.html';
+  }
+  function getSession() {
+    try {
+      var r = localStorage.getItem(JG_KEY), e = localStorage.getItem(JG_EXP);
+      if (r && e && Date.now() < parseInt(e, 10)) return JSON.parse(r);
+    } catch (x) {}
+    return null;
+  }
+  function saveSession(u) {
+    localStorage.setItem(JG_KEY, JSON.stringify(u));
+    localStorage.setItem(JG_EXP, String(Date.now() + SESSION_MS));
+  }
+  function mergeSession(extra) {
+    var s = {}; try { s = JSON.parse(localStorage.getItem(JG_KEY) || '{}'); } catch (x) {}
+    for (var k in extra) s[k] = extra[k];
+    localStorage.setItem(JG_KEY, JSON.stringify(s));
+    return s;
+  }
+  function rolesFrom(roleStr) {
+    return String(roleStr || '').split(',').map(function (r) { return r.trim(); }).filter(Boolean);
+  }
+  function allowedKeysFor(roleStr, email) {
+    if (email && ADMIN_EMAILS.indexOf(String(email).toLowerCase()) !== -1) return ['*'];
+    var set = {};
+    rolesFrom(roleStr).forEach(function (r) {
+      (ROLE_ACCESS[r] || []).forEach(function (k) { set[k] = 1; });
+    });
+    return Object.keys(set);
+  }
+  function canAccess(requiredKey, allowed) {
+    if (!requiredKey || requiredKey === 'base') return true;      // base pages: any signed-in user
+    if (allowed.indexOf('*') !== -1) return true;                 // admins / admin emails
+    return allowed.indexOf(requiredKey) !== -1;
+  }
+  function loadEmployee(email) {
+    return fetch(SB_URL + '/rest/v1/employees?email=eq.' + encodeURIComponent(String(email).toLowerCase()) + '&select=*&limit=1', { headers: HDR })
+      .then(function (r) { return r.json(); })
+      .then(function (rows) { return (rows && rows.length) ? rows[0] : null; })
+      .catch(function () { return undefined; }); // undefined = lookup error (fail open), null = not found
+  }
+
+  // ══════════ FULL-SCREEN STATES ══════════
+  function overlayHtml(inner) {
+    return '<div style="position:fixed;inset:0;background:#0d1d3c;color:#fff;z-index:2147482000;display:flex;align-items:center;justify-content:center;font-family:\'DM Sans\',system-ui,sans-serif;padding:24px;">' +
+      '<div style="background:#fff;color:#1a2230;border-radius:16px;max-width:420px;width:100%;padding:34px 30px;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,.4);">' + inner + '</div></div>';
+  }
+  function screenDenied(requiredKey) {
+    var el = document.createElement('div');
+    el.id = 'jg-access-screen';
+    el.innerHTML = overlayHtml(
+      '<div style="font-size:46px;margin-bottom:10px">🔒</div>' +
+      '<h2 style="margin:0 0 8px;font-size:20px">No access to this page</h2>' +
+      '<p style="color:#5a6679;font-size:14px;margin:0 0 20px">Your role doesn\'t include this page. If you need it, ask an admin to update your access, or call the office at <b>' + OFFICE_PHONE + '</b>.</p>' +
+      '<a href="hub.html" style="display:inline-block;background:#e85d04;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 20px;border-radius:10px;">← Back to Hub</a>' +
+      '<div style="margin-top:14px"><a href="#" id="jg-signout-link" style="color:#8b94a5;font-size:12px;">Sign out</a></div>'
+    );
+    document.body.appendChild(el);
+    var so = document.getElementById('jg-signout-link');
+    if (so) so.addEventListener('click', function (e) { e.preventDefault(); jgSignOut(true); });
+  }
+  function screenPending(emp) {
+    var el = document.createElement('div'); el.id = 'jg-access-screen';
+    el.innerHTML = overlayHtml(
+      '<div style="font-size:46px;margin-bottom:10px">⏳</div>' +
+      '<h2 style="margin:0 0 8px;font-size:20px">Pending approval</h2>' +
+      '<p style="color:#5a6679;font-size:14px;margin:0 0 6px">Thanks' + (emp && emp.name ? ', ' + String(emp.name).split(' ')[0] : '') + '! Your account is awaiting manager approval.</p>' +
+      '<p style="color:#8b94a5;font-size:12px;margin:0">Need access now? Call the office at <b>' + OFFICE_PHONE + '</b>.</p>'
+    );
+    document.body.appendChild(el);
+  }
+  function screenDeactivated() {
+    var el = document.createElement('div'); el.id = 'jg-access-screen';
+    el.innerHTML = overlayHtml(
+      '<div style="font-size:46px;margin-bottom:10px">🚫</div>' +
+      '<h2 style="margin:0 0 8px;font-size:20px">Account disabled</h2>' +
+      '<p style="color:#5a6679;font-size:14px;margin:0 0 20px">This account has been deactivated. Contact the office at <b>' + OFFICE_PHONE + '</b>.</p>' +
+      '<a href="#" id="jg-signout-link" style="color:#8b94a5;font-size:12px;">Sign out</a>'
+    );
+    document.body.appendChild(el);
+    var so = document.getElementById('jg-signout-link');
+    if (so) so.addEventListener('click', function (e) { e.preventDefault(); jgSignOut(true); });
+  }
+
+  // ══════════ LOGIN OVERLAY ══════════
+  function ensureGoogleScript() {
+    if (document.querySelector('script[src*="accounts.google.com/gsi/client"]')) return;
+    var s = document.createElement('script');
+    s.src = 'https://accounts.google.com/gsi/client'; s.async = true; s.defer = true;
+    document.head.appendChild(s);
+  }
+  function buildLogin() {
+    if (document.getElementById('jg-login')) return;
+    var d = document.createElement('div');
+    d.id = 'jg-login';
+    d.style.cssText = 'position:fixed;inset:0;background:rgba(13,29,60,.96);align-items:center;justify-content:center;z-index:2147482500;display:none;font-family:\'DM Sans\',system-ui,sans-serif;';
+    d.innerHTML =
+      '<div style="background:#fff;border-radius:16px;padding:40px 36px;width:100%;max-width:360px;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,.4);">' +
+      '<img src="https://jgimprovements-arch.github.io/jg-dispatch/logo.png" alt="JG" style="height:48px;margin-bottom:14px">' +
+      '<div style="font-weight:700;font-size:18px;color:#0d2d5e;">JG Restoration</div>' +
+      '<div style="font-size:13px;color:#6b82a0;margin:4px 0 24px;">Sign in with your @jg-restoration.com account</div>' +
+      '<div id="g_id_onload" data-client_id="' + GOOGLE_CLIENT_ID + '" data-ux_mode="popup" data-callback="jgGoogleCb" data-auto_prompt="false"></div>' +
+      '<div class="g_id_signin" data-type="standard" data-size="large" data-theme="outline" data-text="sign_in_with" data-shape="rectangular" data-logo_alignment="left" data-width="288"></div>' +
+      '<div id="jg-login-err" style="font-size:12px;color:#c0392b;margin-top:12px;min-height:16px;"></div>' +
+      '<div style="margin-top:18px;font-size:12px;color:#8b94a5;">Technician? Use the <a href="timeclock.html" style="color:#e85d04;font-weight:700;">Time Clock</a>.</div>' +
+      '</div>';
+    document.body.appendChild(d);
+  }
+  function showLogin() { var e = document.getElementById('jg-login'); if (e) e.style.display = 'flex'; }
+  function hideLogin() { var e = document.getElementById('jg-login'); if (e) e.style.display = 'none'; }
+
+  // ══════════ CORE FLOW ══════════
+  function reveal(user, emp) {
+    hideLogin();
+    window.JG_USER = user; window.JG_EMP = emp || null;
+    try { document.dispatchEvent(new CustomEvent('jg-authed', { detail: { user: user, emp: emp || null } })); } catch (x) {}
+    if (typeof window.JG_PAGE_INIT === 'function') {
+      try { window.JG_PAGE_INIT(user, emp || null); } catch (x) { /* page init threw; page still visible */ }
+    }
+  }
+
+  function authorize(user) {
+    var required = PAGE_ACCESS[pageFile()];
+    if (required === undefined) required = 'base'; // unknown page -> any signed-in user
+
+    loadEmployee(user.email).then(function (emp) {
+      // emp === undefined -> lookup error (fail open on cached role)
+      // emp === null      -> not in employees table (onboarding), unless admin email
+      var isAdminEmail = ADMIN_EMAILS.indexOf(String(user.email).toLowerCase()) !== -1;
+
+      if (emp === null && !isAdminEmail) {
+        // Not onboarded yet. Base pages still blocked until approved (matches hub behavior).
+        screenPending({ name: user.name });
+        return;
+      }
+      if (emp && emp.active === false && emp.pending_approval) { screenPending(emp); return; }
+      if (emp && emp.active === false) { screenDeactivated(); return; }
+
+      var roleStr = isAdminEmail ? 'Admin' : ((emp && emp.role) || (user.role) || '');
+      var market = (emp && emp.market) || user.market || '';
+      mergeSession({ role: roleStr, market: market });
+      user.role = roleStr; user.market = market;
+
+      var allowed = allowedKeysFor(roleStr, user.email);
+      if (!canAccess(required, allowed)) { screenDenied(required); return; }
+      reveal(user, emp || null);
+    });
+  }
+
+  // Google callback (global — GSI calls window.jgGoogleCb)
+  window.jgGoogleCb = function (resp) {
+    try {
+      var p = JSON.parse(atob(resp.credential.split('.')[1]));
+      if (!p.email || !String(p.email).toLowerCase().endsWith('@jg-restoration.com')) {
+        var errEl = document.getElementById('jg-login-err');
+        if (errEl) errEl.innerHTML = 'Use your <strong>@jg-restoration.com</strong> email.<br><span style="font-size:11px;color:#6b82a0;">Technicians: use the <a href="timeclock.html" style="color:#e85d04;font-weight:700;">Time Clock</a>.</span>';
+        return;
+      }
+      var u = { name: p.name || p.given_name, email: p.email, picture: p.picture || '' };
+      saveSession(u);
+      authorize(u);
+    } catch (e) {
+      var el = document.getElementById('jg-login-err'); if (el) el.textContent = 'Sign in failed. Try again.';
+    }
+  };
+
+  // Shared sign-out (used by sidebar.js: it calls window.jgSignOut)
+  window.jgSignOut = function (skipConfirm) {
+    if (!skipConfirm && !confirm('Sign out?')) return;
+    try { localStorage.removeItem(JG_KEY); localStorage.removeItem(JG_EXP); } catch (x) {}
+    window.location.href = 'hub.html';
+  };
+  // Back-comp aliases some pages may reference
+  window.jgShowLogin = showLogin; window.jgHideLogin = hideLogin;
+  window.jgCheckAuth = run;
+
+  // Keep tabs in sync (sign in/out in one tab updates the others)
+  window.addEventListener('storage', function (e) { if (e.key === JG_KEY && !e.newValue) window.location.reload(); });
+
+  function run() {
+    buildLogin();
+    ensureGoogleScript();
+    var s = getSession();
+    if (s && s.email) { authorize(s); }
+    else { showLogin(); }
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+  else run();
+
+  // Expose config for other scripts (e.g. hub quick-links) to read one source of truth
+  window.JGAuth = {
+    ROLE_ACCESS: ROLE_ACCESS, PAGE_ACCESS: PAGE_ACCESS, APP: null,
+    allowedKeysFor: allowedKeysFor, canAccess: canAccess, roles: rolesFrom
+  };
+})();
