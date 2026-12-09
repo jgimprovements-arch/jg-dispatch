@@ -1,0 +1,133 @@
+/**
+ * JG Restoration — Access Guard (role-based page permissions)
+ * ===========================================================
+ * ADDITIVE ONLY. Rides on sidebar.js (already loaded on every page).
+ * It does NOT touch sign-in — the existing auth.js and each page's login
+ * are untouched. It only shows a "no access" overlay when a SIGNED-IN
+ * user's role doesn't include the current page.
+ *
+ * Safety:
+ *   - Admin emails are never blocked.
+ *   - Fails OPEN: if the role lookup errors or the role is unmapped, it does
+ *     NOT deny (never locks a real employee out over a glitch).
+ *   - Base pages (Hub, To-Dos, Clock In) are open to any signed-in user.
+ *
+ * LOAD: add one line at the bottom of sidebar.js (see rollout note).
+ */
+(function () {
+  'use strict';
+  if (window.__jgGuardLoaded) return;
+  window.__jgGuardLoaded = true;
+
+  var SB_URL = 'https://nuykvchgecpiuikoerze.supabase.co';
+  var SB_KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s';
+  var HDR = { apikey: SB_KEY, Authorization: 'Bearer ' + SB_KEY };
+  var ADMIN_EMAILS = ['josh@jg-restoration.com', 'jgimprovements@gmail.com'];
+  var JG_KEY = 'jg_platform_user', JG_EXP = 'jg_platform_exp';
+  var OFFICE_PHONE = '(920) 428-4200';
+
+  // Filename -> required access key. 'base' (or missing) = any signed-in user.
+  var PAGE_ACCESS = {
+    'hub.html': 'base', 'todos.html': 'base', 'timeclock.html': 'base',
+    'contacts.html': 'contacts',
+    'index.html': 'dispatch', 'rebuild.html': 'rebuild', 'subs.html': 'subs', 'vehicles.html': 'fleet',
+    'timeclock_admin.html': 'timeclock_admin', 'time_reports.html': 'time_reports',
+    'sales.html': 'sales',
+    'qa.html': 'qa', 'adjuster.html': 'adjuster', 'recon.html': 'recon', 'intelligence.html': 'intelligence',
+    'pm_dashboard.html': 'pm_performance',
+    'admin.html': 'admin'
+  };
+  // Role tag -> access keys. Comma-separated roles get the UNION. '*' = all.
+  var ROLE_ACCESS = {
+    'Admin': ['*'],
+    'Office': ['contacts', 'dispatch', 'rebuild', 'subs', 'fleet', 'timeclock_admin', 'time_reports', 'sales', 'pm_performance'],
+    'Project Manager': ['contacts', 'dispatch', 'rebuild', 'subs', 'fleet', 'qa', 'adjuster', 'recon', 'intelligence', 'pm_performance'],
+    'Sales': ['contacts', 'sales', 'rebuild'],
+    'Estimator': ['contacts', 'rebuild', 'recon', 'adjuster', 'qa', 'intelligence'],
+    'Technician': [],
+    'Carpenter': []
+  };
+  var KNOWN_ROLES = { 'Admin':1,'Office':1,'Project Manager':1,'Sales':1,'Estimator':1,'Technician':1,'Carpenter':1 };
+
+  function pageFile() {
+    var p = window.location.pathname, f = p.substring(p.lastIndexOf('/') + 1) || 'index.html';
+    return f.split('?')[0].split('#')[0] || 'index.html';
+  }
+  function getSession() {
+    try {
+      var r = localStorage.getItem(JG_KEY), e = localStorage.getItem(JG_EXP);
+      if (r && (!e || Date.now() < parseInt(e, 10))) return JSON.parse(r);
+    } catch (x) {}
+    return null;
+  }
+  function rolesFrom(s) { return String(s || '').split(',').map(function (r) { return r.trim(); }).filter(Boolean); }
+  function allowedKeys(roleStr) {
+    var set = {};
+    rolesFrom(roleStr).forEach(function (r) { (ROLE_ACCESS[r] || []).forEach(function (k) { set[k] = 1; }); });
+    return Object.keys(set);
+  }
+  function hasAllMapped(roleStr) { // true only if every tag is a known role
+    var rs = rolesFrom(roleStr); if (!rs.length) return false;
+    return rs.every(function (r) { return KNOWN_ROLES[r]; });
+  }
+  function loadEmp(email) {
+    var e = encodeURIComponent(String(email).toLowerCase());
+    var q = 'or=(email.eq.' + e + ',personal_email.eq.' + e + ')';
+    return fetch(SB_URL + '/rest/v1/employees?' + q + '&select=role,active,market&limit=1', { headers: HDR })
+      .then(function (r) { return r.ok ? r.json() : null; })
+      .then(function (rows) { return (rows && rows.length) ? rows[0] : null; })
+      .catch(function () { return undefined; });
+  }
+
+  function denyScreen() {
+    if (document.getElementById('jg-guard-deny')) return;
+    var el = document.createElement('div');
+    el.id = 'jg-guard-deny';
+    el.style.cssText = 'position:fixed;inset:0;background:#0d1d3c;color:#fff;z-index:2147481000;display:flex;align-items:center;justify-content:center;font-family:\'DM Sans\',system-ui,sans-serif;padding:24px;';
+    el.innerHTML =
+      '<div style="background:#fff;color:#1a2230;border-radius:16px;max-width:420px;width:100%;padding:34px 30px;text-align:center;box-shadow:0 24px 64px rgba(0,0,0,.4);">' +
+      '<div style="font-size:46px;margin-bottom:10px">🔒</div>' +
+      '<h2 style="margin:0 0 8px;font-size:20px">No access to this page</h2>' +
+      '<p style="color:#5a6679;font-size:14px;margin:0 0 20px">Your role doesn\'t include this page. If you need it, ask an admin to update your access, or call the office at <b>' + OFFICE_PHONE + '</b>.</p>' +
+      '<a href="hub.html" style="display:inline-block;background:#e85d04;color:#fff;text-decoration:none;font-weight:700;font-size:14px;padding:11px 20px;border-radius:10px;">← Back to Hub</a>' +
+      '</div>';
+    (document.body || document.documentElement).appendChild(el);
+  }
+
+  function enforce() {
+    var s = getSession();
+    if (!s || !s.email) return false; // not signed in yet — page's own login handles it
+
+    var required = PAGE_ACCESS[pageFile()];
+    if (required === undefined || required === 'base') return true; // open to any signed-in user
+
+    var email = String(s.email).toLowerCase();
+    if (ADMIN_EMAILS.indexOf(email) !== -1) return true; // admins: never blocked
+
+    loadEmp(email).then(function (emp) {
+      // emp === undefined -> lookup error (fail OPEN). emp === null -> not found (fail OPEN).
+      if (emp === undefined || emp === null) return;
+      if (emp.active === false) return; // let the page's own flow handle inactive; don't double-deny here
+      var roleStr = emp.role || s.role || '';
+      if (!hasAllMapped(roleStr)) return; // unknown/unmapped role -> fail OPEN (never a false lockout)
+      var allowed = allowedKeys(roleStr);
+      if (allowed.indexOf('*') === -1 && allowed.indexOf(required) === -1) denyScreen();
+    });
+    return true;
+  }
+
+  function run() {
+    if (enforce()) return;
+    // Not signed in yet: re-check when a session appears (same-tab poll + cross-tab storage event).
+    var tries = 0;
+    var iv = setInterval(function () {
+      if (getSession() || ++tries > 60) { clearInterval(iv); enforce(); }
+    }, 500);
+    window.addEventListener('storage', function (e) { if (e.key === JG_KEY && e.newValue) enforce(); });
+  }
+
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', run);
+  else run();
+
+  window.JGGuard = { enforce: enforce, allowedKeys: allowedKeys, PAGE_ACCESS: PAGE_ACCESS, ROLE_ACCESS: ROLE_ACCESS };
+})();
