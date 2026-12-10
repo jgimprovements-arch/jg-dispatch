@@ -160,14 +160,18 @@ function renderMessagesTab() {
   const assignedSubs = state.subs.filter(s => assignedSubIds.has(s.id));
   const otherSubs = state.subs.filter(s => !assignedSubIds.has(s.id));
 
-  const subOptions = [
-    ...(assignedSubs.length ? [`<optgroup label="On this project">`,
-      ...assignedSubs.map(s => `<option value="sub:${s.id}">${s.company_name}${s.primary_contact ? ' · ' + s.primary_contact : ''}</option>`),
-      `</optgroup>`] : []),
-    `<optgroup label="All subs">`,
-    ...otherSubs.map(s => `<option value="sub:${s.id}">${s.company_name}${s.primary_contact ? ' · ' + s.primary_contact : ''}</option>`),
-    `</optgroup>`,
-  ].join('');
+  // Searchable recipient map for the To input. A native <input list=datalist>
+  // gives type-to-search AND lets a PM type an ad-hoc email/phone not in the roster.
+  const recMap = {};
+  const toListOptions = [];
+  const addRec = (key, rec) => { recMap[key] = rec; toListOptions.push(`<option value="${esc(key)}"></option>`); };
+  if (p.customer_name) addRec(`Customer · ${p.customer_name}`, { type: 'customer', sub_id: null, name: p.customer_name, phone: p.customer_phone, email: p.customer_email });
+  const addSubRec = (s) => addRec(`${s.company_name}${s.primary_contact ? ' · ' + s.primary_contact : ''}`, { type: 'sub', sub_id: s.id, name: s.primary_contact || s.company_name, phone: s.phone, email: s.email });
+  assignedSubs.forEach(addSubRec);
+  otherSubs.forEach(addSubRec);
+  addRec('Internal note (no send)', { type: 'internal', sub_id: null, name: null, phone: null, email: null });
+  state.msgRecipientMap = recMap;
+  const toListHtml = toListOptions.join('');
 
   // Build staff sender options — PM first, then all employees
   state.staffSenders = [];
@@ -201,12 +205,9 @@ function renderMessagesTab() {
         <div class="msg-composer-head">
           <div class="row">
             <div>
-              <label>To</label>
-              <select id="msg_to">
-                ${p.customer_name ? `<option value="customer">👤 Customer · ${p.customer_name}</option>` : ''}
-                ${subOptions}
-                <option value="internal">📝 Internal note (no send)</option>
-              </select>
+              <label>To <span style="color:var(--muted);font-weight:400;">· search, or type a new email / phone</span></label>
+              <input id="msg_to" list="msg_to_list" autocomplete="off" placeholder="Search a name, or type a new email / phone…" ${p.customer_name ? `value="Customer · ${esc(p.customer_name)}"` : ''}>
+              <datalist id="msg_to_list">${toListHtml}</datalist>
             </div>
             <div>
               <label>Channel</label>
@@ -368,30 +369,20 @@ async function sendMessage() {
     }
   }
 
-  // Resolve recipient
+  // Resolve recipient — from the searchable list, or an ad-hoc email/phone typed in.
+  const toRaw = (toVal || '').trim();
   let recipient = { type: null, sub_id: null, name: null, phone: null, email: null };
-  if (toVal === 'customer') {
-    if (!p.customer_name) { toast('No customer on this project'); return; }
-    recipient = {
-      type: 'customer',
-      sub_id: null,
-      name: p.customer_name,
-      phone: p.customer_phone,
-      email: p.customer_email,
-    };
-  } else if (toVal === 'internal') {
-    recipient = { type: 'internal', sub_id: null, name: null, phone: null, email: null };
-  } else if (toVal.startsWith('sub:')) {
-    const subId = toVal.substring(4);
-    const sub = state.subs.find(s => s.id === subId);
-    if (!sub) { toast('Sub not found'); return; }
-    recipient = {
-      type: 'sub',
-      sub_id: sub.id,
-      name: sub.primary_contact || sub.company_name,
-      phone: sub.phone,
-      email: sub.email,
-    };
+  const mapped = (state.msgRecipientMap || {})[toRaw];
+  if (mapped) {
+    recipient = { ...mapped };
+  } else if (toRaw && /@/.test(toRaw)) {
+    // Typed an email not in the list.
+    recipient = { type: 'sub', sub_id: null, name: toRaw, phone: null, email: toRaw };
+  } else if (toRaw && /\d/.test(toRaw)) {
+    // Typed a phone number not in the list.
+    recipient = { type: 'sub', sub_id: null, name: toRaw, phone: toRaw.replace(/[^\d+]/g, ''), email: null };
+  } else {
+    toast('Choose a recipient from the list, or type a full email or phone number'); return;
   }
 
   // Validate channel + recipient combo
