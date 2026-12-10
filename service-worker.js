@@ -1,7 +1,7 @@
 // JG Project Hub — Service Worker
 // Strategy: network-first for HTML/JS (so updates are picked up), cache-first for assets
 
-const CACHE_VERSION = 'jg-project-v2';
+const CACHE_VERSION = 'jg-project-v3';
 const SHELL_CACHE = `${CACHE_VERSION}-shell`;
 const RUNTIME_CACHE = `${CACHE_VERSION}-runtime`;
 
@@ -41,10 +41,13 @@ self.addEventListener('fetch', (event) => {
   if (url.host.includes('hooks.zapier.com')) return;
   if (url.host.includes('api.ipify.org')) return;
 
-  // Navigation requests (HTML): network-first, fall back to cache, fall back to project.html
+  // Navigation requests (HTML): ALWAYS network-fresh. cache:'reload' bypasses the
+  // browser's HTTP cache (GitHub Pages serves max-age=600, which otherwise let a
+  // 10-minute-stale page through even on a reload). The cached copy is kept only as
+  // an offline fallback — online, the page is never stale.
   if (req.mode === 'navigate' || (req.method === 'GET' && req.headers.get('accept')?.includes('text/html'))) {
     event.respondWith(
-      fetch(req)
+      fetch(req, { cache: 'reload' })
         .then((resp) => {
           const copy = resp.clone();
           caches.open(RUNTIME_CACHE).then((c) => c.put(req, copy));
