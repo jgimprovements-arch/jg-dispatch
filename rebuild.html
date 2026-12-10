@@ -4476,6 +4476,11 @@ async function openSelectionEditor(selectionId) {
       }
       .sel-editor input:focus, .sel-editor select:focus, .sel-editor textarea:focus { outline: 0; border-color: var(--orange); box-shadow: 0 0 0 2px rgba(232,93,4,.12); }
       .sel-editor textarea { resize: vertical; }
+      .sel-audience { display:flex; gap:8px; }
+      .sel-aud-btn { flex:1; padding:10px; border:1.5px solid var(--line); border-radius:8px; background:var(--card); font-weight:700; font-size:13px; color:var(--muted); cursor:pointer; transition:all .12s; }
+      .sel-aud-btn:hover { border-color:var(--orange); }
+      .sel-aud-btn.active { border-color:var(--orange); background:rgba(232,93,4,.08); color:var(--orange); }
+      .sel-aud-hint { font-size:11.5px; color:var(--muted); margin-top:8px; line-height:1.4; }
       .sel-checkbox-row { display: flex; align-items: flex-start; gap: 8px; padding: 10px 12px; background: var(--bg); border-radius: 6px; cursor: pointer; }
       .sel-checkbox-row input { margin-top: 2px; width: 16px; height: 16px; accent-color: var(--orange); flex-shrink: 0; }
       .sel-checkbox-row b { display: block; font-size: 13px; color: var(--navy); margin-bottom: 2px; }
@@ -4498,6 +4503,17 @@ async function openSelectionEditor(selectionId) {
     </style>
 
     <div class="sel-editor">
+      <!-- SEND TO -->
+      <div class="sel-section" style="border-color:var(--orange);">
+        <div class="sel-section-title">📤 Send this selection to</div>
+        <div id="sel_audience" class="sel-audience">
+          <button type="button" class="sel-aud-btn" data-aud="vendor">📦 Vendor</button>
+          <button type="button" class="sel-aud-btn" data-aud="customer">✉ Customer</button>
+          <button type="button" class="sel-aud-btn" data-aud="both">Both</button>
+        </div>
+        <div class="sel-aud-hint" id="sel_aud_hint"></div>
+      </div>
+
       <!-- WHAT IS IT -->
       <div class="sel-section">
         <div class="sel-section-title">📋 What is it</div>
@@ -4506,8 +4522,8 @@ async function openSelectionEditor(selectionId) {
           <input id="sel_category" placeholder="e.g., Master Bath Flooring, Kitchen Cabinets" value="${esc(s.category || '')}">
         </div>
         <div class="sel-field">
-          <label>Description</label>
-          <textarea id="sel_description" rows="2" placeholder="Color, finish, brand preference, room dimensions, etc.">${esc(s.description || '')}</textarea>
+          <label>Description <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--muted);">— make / model, color, finish (this is what the customer approves)</span></label>
+          <textarea id="sel_description" rows="2" placeholder="Make / model, color, finish — what the customer is choosing.">${esc(s.description || '')}</textarea>
         </div>
       </div>
 
@@ -4806,7 +4822,6 @@ async function openSelectionEditor(selectionId) {
     const cat = $('#sel_category')?.value?.trim();
     const fresh = state.selections.find(x => x.category === cat);
     if (!fresh) { toast('Saved but could not locate to send'); return; }
-    if (!fresh.total_cost) { toast('Set Total Cost before sending to customer'); return; }
     if (!state.activeProject?.customer_email) { toast('No customer email on file'); return; }
     sendSelectionToCustomer(fresh.id);
   };
@@ -4822,13 +4837,26 @@ async function openSelectionEditor(selectionId) {
     vendorBtn.textContent = '📦 Save & Send to Vendor';
     foot.appendChild(vendorBtn);
   }
-  // Show both send buttons based on selection status
-  // Send to Vendor: show for draft, pending, changes_requested (before vendor has it)
-  const vendorSendStatuses = new Set(['draft', 'pending', 'changes_requested', '']);
-  vendorBtn.style.display = (isNew || vendorSendStatuses.has(s.status || '')) ? '' : 'none';
-  // Send to Customer: show only AFTER vendor has returned (awaiting_pm_review, vendor_priced, approved, etc.)
-  const customerSendStatuses = new Set(['awaiting_pm_review', 'vendor_priced', 'approved', 'vendor_ordered']);
-  sendBtn.style.display = (!isNew && customerSendStatuses.has(s.status || '') && s.total_cost) ? '' : 'none';
+  // The "Send this selection to" selector at the top drives which send buttons show.
+  // Vendor → vendor button; Customer → customer button; Both → both. No status gating,
+  // so a PM can send straight to the customer for approval (no vendor step, no Work Order).
+  const audBtns = Array.from(document.querySelectorAll('#sel_audience .sel-aud-btn'));
+  const audHint = $('#sel_aud_hint');
+  const AUD_HINTS = {
+    vendor: 'The vendor receives the selection to price and fill in details.',
+    customer: 'The customer sees the item (kind, make/model, color) and the link, and approves it — no cost is shown to them.',
+    both: 'Sends to the vendor to price AND to the customer to approve.'
+  };
+  function setAudience(aud) {
+    audBtns.forEach(b => b.classList.toggle('active', b.dataset.aud === aud));
+    vendorBtn.style.display = (aud === 'vendor' || aud === 'both') ? '' : 'none';
+    sendBtn.style.display = (aud === 'customer' || aud === 'both') ? '' : 'none';
+    if (audHint) audHint.textContent = AUD_HINTS[aud] || '';
+  }
+  audBtns.forEach(b => b.addEventListener('click', () => setAudience(b.dataset.aud)));
+  // Default: if the selection already came back from the vendor, default to Customer; else Vendor.
+  const _vendorDone = ['awaiting_pm_review', 'vendor_priced', 'approved', 'vendor_ordered'].includes(s.status || '');
+  setAudience((!isNew && _vendorDone) ? 'customer' : 'vendor');
 
   vendorBtn.onclick = async () => {
     // Trigger save first
@@ -5384,7 +5412,7 @@ async function sendSelectionToCustomer(selectionId) {
   const p = state.activeProject;
   if (!s || !p) return;
   if (!p.customer_email) { toast('No customer email on file'); return; }
-  if (!s.total_cost) { toast('Total cost required before sending for approval'); return; }
+  // No total-cost requirement: the customer approves the item (kind / make-model / color), not the price.
 
   const link = `${CUSTOMER_PORTAL_BASE.replace('customer.html','approval.html')}?t=${s.customer_token}`;
   const pmFirst = (p.albi_pm_name || 'JG Restoration').split(' ')[0];
@@ -5405,9 +5433,7 @@ We have a material selection ready for your review and approval. Please confirm 
     infoRows: [
       ['Selection', s.category],
       ...(s.description ? [['Details', s.description]] : []),
-      ['Vendor', vendor],
-      ...(s.sku ? [['SKU / Product #', s.sku]] : []),
-      ...(s.quantity ? [['Quantity', s.quantity + (s.unit ? ' ' + s.unit : '')]] : []),
+      ...(s.sku ? [['Make / Model #', s.sku]] : []),
       ...(s.product_url ? [['View item online', s.product_url]] : []),
     ],
     ctaLabel: 'Review &amp; Approve',
