@@ -1310,8 +1310,8 @@ JG.saveProjectDocument = async function(file, opts = {}) {
     const savedDoc = inserted?.[0];
     // Refresh state.documents so the Documents tab reflects the new file immediately
     if (typeof loadDocuments === 'function') await loadDocuments();
-    // Background push to Albi
-    if (savedDoc && typeof pushDocumentToAlbi === 'function') pushDocumentToAlbi(savedDoc);
+    // Background push to Albi (caller can skip to batch several pushes into one).
+    if (savedDoc && !opts.skipAlbiPush && typeof pushDocumentToAlbi === 'function') pushDocumentToAlbi(savedDoc);
     return { ok: true, doc: savedDoc };
   } catch (e) {
     console.error('[saveProjectDocument] failed:', e);
@@ -4800,6 +4800,7 @@ async function openSelectionEditor(selectionId) {
     // Upload any staged sketches/photos
     if (stagedFiles.length) {
       const newUrls = [];
+      const filedDocs = [];
       for (const file of stagedFiles) {
         const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, '_');
         const path = `selections/${savedId}/${Date.now()}-${safeName}`;
@@ -4815,17 +4816,29 @@ async function openSelectionEditor(selectionId) {
         // files are filed (existing photos aren't re-staged), so no duplicates on edit.
         if (/^image\//.test(file.type || '') && typeof JG?.saveProjectDocument === 'function') {
           try {
-            await JG.saveProjectDocument(file, {
+            const _res = await JG.saveProjectDocument(file, {
               category: 'Photos',
               customerVisible: false,
               filenameOverride: `Selection: ${updates.category || 'Selection'} - ${safeName}`,
+              skipAlbiPush: true,
             });
+            if (_res?.ok && _res.doc) filedDocs.push(_res.doc);
           } catch (docErr) { console.warn('Selection photo not filed to Documents:', docErr); }
         }
       }
       if (newUrls.length) {
         const merged = [...existingUrls, ...newUrls];
         await sb.from('rebuild_selections').update({ attachment_urls: merged }).eq('id', savedId);
+      }
+      // Push all filed photos to Albi in ONE batch — individual pushes fire a burst
+      // the Albi Zap only partly ingests (6 uploaded, 1 landed). Falls back to
+      // serialized single pushes if the batch function isn't available.
+      if (filedDocs.length) {
+        if (typeof pushDocumentBatchToAlbi === 'function') {
+          try { await pushDocumentBatchToAlbi(filedDocs, 'Photos'); } catch (e) { console.warn('Albi batch push failed:', e); }
+        } else if (typeof pushDocumentToAlbi === 'function') {
+          for (const d of filedDocs) { try { await pushDocumentToAlbi(d); } catch (e) { console.warn('Albi push failed:', e); } }
+        }
       }
     }
 
