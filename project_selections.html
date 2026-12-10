@@ -268,6 +268,8 @@ const STATUS_LABEL = {
   awaiting_customer_install: 'Awaiting Install Date',
   customer_approved: 'Customer Approved',
   vendor_approved: 'Vendor Confirmed',
+  changes_requested: 'Changes Requested',
+  rejected: 'Declined',
   complete: 'Complete',
   cancelled: 'Cancelled',
 };
@@ -313,12 +315,13 @@ async function init() {
   state.subs = subs || [];
 
   const emp = empRes?.data;
+  state.isAdmin = ADMIN_EMAILS.has(state.userEmail);
   if (emp) {
     const role = String(emp.role || '').toLowerCase();
-    state.canSend = ADMIN_EMAILS.has(state.userEmail)
+    state.canSend = state.isAdmin
       || /admin|owner|project[ _-]?manager|\bpm\b/.test(role);
   } else {
-    state.canSend = ADMIN_EMAILS.has(state.userEmail);
+    state.canSend = state.isAdmin;
   }
 
   document.getElementById('topJob').textContent = `Selections · ${project.albi_job_number || ''}`;
@@ -390,6 +393,8 @@ function selCard(s) {
         <div class="status-pill ${status}">${esc(STATUS_LABEL[status] || status)}</div>
       </div>
       ${metaBits.length ? `<div class="sel-meta">${metaBits.join(' · ')}</div>` : ''}
+      ${(status === 'changes_requested' || status === 'rejected') && s.customer_notes ? `<div style="font-size:12px;color:#c0392b;background:#fff5f5;border:1px solid #f5c2c2;border-radius:6px;padding:5px 9px;margin-top:6px;">↻ ${esc(s.customer_notes)}</div>` : ''}
+      ${status === 'approved' ? `<div style="font-size:12px;color:#2d9c5f;margin-top:6px;">✅ Approved${s.customer_decided_at ? ' ' + new Date(s.customer_decided_at).toLocaleDateString(undefined,{month:'short',day:'numeric'}) : ''}${s.revision_count ? ` · ${s.revision_count} rev` : ''} · 🔒</div>` : (s.revision_count ? `<div style="font-size:12px;color:#8a93a8;margin-top:6px;">↻ ${s.revision_count} revision${s.revision_count === 1 ? '' : 's'}</div>` : '')}
       ${(Array.isArray(s.attachment_urls) && s.attachment_urls.length) ? `
       <div class="sel-thumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin-top:8px;">
         ${s.attachment_urls.slice(0, 4).map(u => `<img src="${esc(u)}" loading="lazy" alt="Selection photo" style="width:52px;height:52px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ee;display:block;">`).join('')}
@@ -424,9 +429,13 @@ function openSheet(selId) {
     : null;
 
   const actions = [];
+  const _locked = ['approved', 'install_scheduled'].includes(status);
   if (state.canSend) {
-    // Edit is the most common follow-up action — put it first
-    actions.push({ act: 'edit', label: '✏️ Edit Selection', cls: 'primary' });
+    // Edit is the most common follow-up action — put it first. Approved selections
+    // are locked: only an admin can open/change them.
+    if (!_locked || state.isAdmin) {
+      actions.push({ act: 'edit', label: _locked ? '✏️ Edit (admin)' : '✏️ Edit Selection', cls: 'primary' });
+    }
 
     // Always-available
     if (approvalUrl) actions.push({ act: 'copy-customer', label: '🔗 Copy Customer Approval Link', cls: '' });
@@ -434,11 +443,11 @@ function openSheet(selId) {
     if (vendorUrl) actions.push({ act: 'copy-vendor', label: '🔗 Copy Vendor Link', cls: '' });
 
     // Send actions
-    if (project.customer_email && approvalUrl && (status === 'draft' || status === 'awaiting_customer')) {
-      actions.push({ act: 'send-customer-approval', label: `📧 Email ${esc(project.customer_name || 'customer')} for approval`, cls: 'warn' });
+    if (project.customer_email && approvalUrl && (status === 'draft' || status === 'awaiting_customer' || status === 'changes_requested')) {
+      actions.push({ act: 'send-customer-approval', label: `📧 Email ${esc(project.customer_name || 'customer')} ${status === 'changes_requested' ? 'for re-approval' : 'for approval'}`, cls: 'warn' });
     }
-    if (project.customer_phone && approvalUrl && (status === 'draft' || status === 'awaiting_customer')) {
-      actions.push({ act: 'send-customer-approval-sms', label: `💬 Text ${esc(project.customer_name || 'customer')} the approval link`, cls: 'warn' });
+    if (project.customer_phone && approvalUrl && (status === 'draft' || status === 'awaiting_customer' || status === 'changes_requested')) {
+      actions.push({ act: 'send-customer-approval-sms', label: `💬 Text ${esc(project.customer_name || 'customer')} the ${status === 'changes_requested' ? 're-approval' : 'approval'} link`, cls: 'warn' });
     }
     if (project.customer_email && installApprovalUrl && (status === 'awaiting_customer_install' || status === 'vendor_approved')) {
       actions.push({ act: 'send-customer-install', label: `📧 Send install date to ${esc(project.customer_name || 'customer')}`, cls: 'warn' });
@@ -446,6 +455,9 @@ function openSheet(selId) {
     const vendorEmail = s.vendor_sub?.email || s.vendor_email;
     if (vendorEmail && vendorUrl && (status === 'draft' || status === 'customer_approved' || status === 'awaiting_vendor')) {
       actions.push({ act: 'send-vendor', label: `📧 Send to ${esc(vendor)}`, cls: 'primary' });
+    }
+    if (_locked && state.isAdmin) {
+      actions.push({ act: 'delete', label: '🗑 Delete selection (admin)', cls: 'danger' });
     }
   }
 
@@ -460,6 +472,18 @@ function openSheet(selId) {
           <button class="sheet-close" id="selSheetX">&times;</button>
         </div>
         <div class="sheet-body">
+          ${(status === 'changes_requested' || status === 'rejected') && s.customer_notes ? `
+          <div style="background:#fff5f5;border:1px solid #f5c2c2;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+            <div style="font-size:12px;font-weight:800;color:#c0392b;text-transform:uppercase;letter-spacing:.4px;">${status === 'rejected' ? '✗ Customer declined' : '↻ Customer requested changes'}</div>
+            <div style="font-size:15px;color:#1a2540;margin-top:4px;"><b>&ldquo;${esc(s.customer_notes)}&rdquo;</b></div>
+            ${state.canSend ? `<div style="font-size:12px;color:#8a93a8;margin-top:6px;">Tap Edit to update, then re-send for approval from the actions below.</div>` : ''}
+          </div>` : ''}
+          ${status === 'approved' ? `
+          <div style="background:#eaf5ee;border:1px solid #2d9c5f;border-radius:8px;padding:10px 12px;margin-bottom:14px;">
+            <div style="font-size:12px;font-weight:800;color:#2d9c5f;text-transform:uppercase;letter-spacing:.4px;">✅ Approved by customer</div>
+            ${s.customer_decided_at ? `<div style="font-size:13px;color:#1a2540;margin-top:4px;">${new Date(s.customer_decided_at).toLocaleDateString(undefined,{month:'short',day:'numeric',year:'numeric'})}${s.revision_count ? ` · after ${s.revision_count} revision${s.revision_count === 1 ? '' : 's'}` : ''}</div>` : ''}
+            <div style="font-size:12px;color:#8a93a8;margin-top:6px;">🔒 Locked. Recreate to change${state.isAdmin ? ', or delete below.' : ', or ask an admin.'}</div>
+          </div>` : ''}
           <dl class="kv">
             ${s.description ? `<dt>Description</dt><dd>${esc(s.description)}</dd>` : ''}
             <dt>Vendor</dt><dd>${esc(vendor)}</dd>
@@ -468,7 +492,7 @@ function openSheet(selId) {
             ${s.unit_cost ? `<dt>Unit Price</dt><dd>${fmtMoney(s.unit_cost)}</dd>` : ''}
             ${s.total_cost ? `<dt>Total</dt><dd>${fmtMoney(s.total_cost)}</dd>` : ''}
             ${s.approved_install_date ? `<dt>Install Date</dt><dd>${fmtDate(s.approved_install_date)}</dd>` : ''}
-            ${s.customer_notes ? `<dt>Customer Notes</dt><dd>${esc(s.customer_notes)}</dd>` : ''}
+            ${s.customer_notes && !(status === 'changes_requested' || status === 'rejected') ? `<dt>Customer Notes</dt><dd>${esc(s.customer_notes)}</dd>` : ''}
             ${s.pm_notes && state.canSend ? `<dt>Internal Notes</dt><dd>${esc(s.pm_notes)}</dd>` : ''}
           </dl>
 
@@ -509,6 +533,7 @@ function openSheet(selId) {
 // ─── Action handlers ───────────────────────────────────────────────────────
 async function handleSelAction(act, s, urls) {
   if (act === 'edit')          return openEditorSheet(s);
+  if (act === 'delete')        return deleteSelectionMobile(s);
   if (act === 'copy-customer') return copy(urls.approvalUrl, 'Customer approval link copied');
   if (act === 'copy-install')  return copy(urls.installApprovalUrl, 'Install date link copied');
   if (act === 'copy-vendor')   return copy(urls.vendorUrl, 'Vendor link copied');
@@ -523,6 +548,20 @@ async function copy(url, msg) {
   if (!url) { toast('No link available'); return; }
   try { await navigator.clipboard.writeText(url); toast(msg); }
   catch { toast('Copy failed — link: ' + url); }
+}
+
+async function deleteSelectionMobile(s) {
+  if (!state.isAdmin) { toast('Only an admin can delete a selection'); return; }
+  if (!confirm(`Delete "${s.category}"? This can't be undone. The approval record stays in the project journal.`)) return;
+  const { error } = await sb.from('rebuild_selections').delete().eq('id', s.id);
+  if (error) { toast('Delete failed: ' + error.message); return; }
+  document.getElementById('selSheet')?.remove();
+  toast('Selection deleted');
+  const { data } = await sb.from('rebuild_selections')
+    .select('*, vendor_sub:rebuild_subs(id, company_name, primary_contact, email, phone)')
+    .eq('project_id', projectId).order('created_at', { ascending: false });
+  state.selections = data || [];
+  render();
 }
 
 async function sendCustomerApproval(s, url) {
@@ -670,6 +709,11 @@ function openAddSheet() {
 }
 
 function openEditorSheet(selection) {
+  // Approved/scheduled selections are locked — only an admin can open to change them.
+  if (selection && ['approved', 'install_scheduled'].includes(selection.status) && !state.isAdmin) {
+    toast('🔒 This selection is approved and locked. Recreate it to make changes, or ask an admin.');
+    return;
+  }
   _editorMode = selection ? 'edit' : 'create';
   _editorSelectionId = selection?.id || null;
   _editorNewFiles = [];
