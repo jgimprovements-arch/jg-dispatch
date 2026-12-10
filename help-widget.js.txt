@@ -73,7 +73,10 @@
 #jg-help-panel .hp-ctx b{color:#1a2230;}
 #jg-help-panel textarea{width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:10px;padding:10px 12px;font:inherit;font-size:14px;resize:vertical;min-height:88px;color:#1a2230;}
 #jg-help-panel textarea:focus{outline:none;border-color:#e85d04;box-shadow:0 0 0 3px rgba(232,93,4,.12);}
-#jg-help-panel .hp-attach{display:flex;align-items:center;gap:8px;margin-top:9px;}
+#jg-help-panel .hp-capture{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:10px;background:#eef3fb;border:1px solid #cfe0f5;border-radius:10px;padding:10px;font:inherit;font-size:13.5px;font-weight:700;color:#1d4ed8;cursor:pointer;transition:background .15s;}
+#jg-help-panel .hp-capture:hover{background:#e3edfb;}
+#jg-help-panel .hp-capture:disabled{opacity:.6;cursor:default;}
+#jg-help-panel .hp-attach{display:flex;align-items:center;gap:8px;margin-top:8px;}
 #jg-help-panel .hp-attach button{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #d7dce6;border-radius:9px;padding:7px 11px;font:inherit;font-size:12.5px;font-weight:600;color:#0d2d5e;cursor:pointer;transition:background .15s,border-color .15s;}
 #jg-help-panel .hp-attach button:hover{background:#f6f8fb;border-color:#b9c2d2;}
 #jg-help-panel .hp-attach .hint{font-size:11.5px;color:#8b94a5;}
@@ -113,8 +116,9 @@
         '<p class="hp-lbl">Report an issue / request a change</p>' +
         '<div class="hp-ctx">About this page: <b id="hp-page"></b></div>' +
         '<textarea id="hp-text" placeholder="What\'s wrong, or what would you like changed? Be specific — e.g. ‘the margin tile shows the wrong number on split trades.’"></textarea>' +
+        '<button type="button" id="hp-capture-btn" class="hp-capture">📸 Capture this screen</button>' +
         '<div class="hp-attach">' +
-          '<button type="button" id="hp-attach-btn">📎 Attach screenshot</button>' +
+          '<button type="button" id="hp-attach-btn">📎 Attach a file</button>' +
           '<span class="hint">or paste an image (Ctrl/Cmd+V)</span>' +
           '<input type="file" id="hp-file" accept="image/*" style="display:none">' +
         '</div>' +
@@ -139,6 +143,7 @@
 
     // Attach via file picker
     document.getElementById('hp-attach-btn').addEventListener('click', function(){ document.getElementById('hp-file').click(); });
+    document.getElementById('hp-capture-btn').addEventListener('click', captureScreen);
     document.getElementById('hp-file').addEventListener('change', function(e){
       var f = e.target.files && e.target.files[0]; if (f) setShot(f, f.name);
     });
@@ -174,6 +179,69 @@
     pendingShot = null;
     document.getElementById('hp-file').value = '';
     document.getElementById('hp-preview').classList.remove('show');
+  }
+
+  // Lazy-load html2canvas (only when the capture button is first used)
+  function loadH2C() {
+    return new Promise(function (resolve, reject) {
+      if (window.html2canvas) return resolve(window.html2canvas);
+      var s = document.createElement('script');
+      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
+      s.onload = function () { resolve(window.html2canvas); };
+      s.onerror = function () { reject(new Error('html2canvas load failed')); };
+      document.head.appendChild(s);
+    });
+  }
+
+  // Snapshot the current page (minus the Help UI) and attach it like any screenshot
+  function captureScreen() {
+    var btn = document.getElementById('hp-capture-btn');
+    var res = document.getElementById('hp-result');
+    res.className = 'hp-msg';
+    var orig = btn.textContent;
+    btn.disabled = true; btn.textContent = 'Capturing…';
+    var panel = document.getElementById('jg-help-panel'), fab = document.getElementById('jg-help-fab');
+
+    loadH2C().then(function (h2c) {
+      // Hide the Help UI so it isn't in the shot
+      if (panel) panel.style.visibility = 'hidden';
+      if (fab) fab.style.visibility = 'hidden';
+      return new Promise(function (resolve) {
+        setTimeout(function () {
+          h2c(document.body, {
+            useCORS: true, logging: false, backgroundColor: '#ffffff',
+            scale: Math.min(window.devicePixelRatio || 1, 2),
+            windowWidth: document.documentElement.clientWidth,
+            windowHeight: document.documentElement.clientHeight,
+            x: window.scrollX, y: window.scrollY,
+            width: document.documentElement.clientWidth, height: document.documentElement.clientHeight,
+            ignoreElements: function (el) { return el.id === 'jg-help-panel' || el.id === 'jg-help-fab' || el.id === 'jg-help-css'; }
+          }).then(function (canvas) {
+            if (panel) panel.style.visibility = '';
+            if (fab) fab.style.visibility = '';
+            canvas.toBlob(function (blob) { resolve(blob); }, 'image/png', 0.92);
+          }).catch(function () {
+            if (panel) panel.style.visibility = '';
+            if (fab) fab.style.visibility = '';
+            resolve(null);
+          });
+        }, 150);
+      });
+    }).then(function (blob) {
+      btn.disabled = false; btn.textContent = orig;
+      if (blob) {
+        setShot(blob, 'screen-capture.png');
+        res.className = 'hp-msg ok'; res.textContent = 'Screen captured — it attaches when you send.';
+        setTimeout(function () { res.className = 'hp-msg'; }, 4000);
+      } else {
+        res.className = 'hp-msg err'; res.textContent = 'Couldn\'t capture automatically — try Attach or paste instead.';
+      }
+    }).catch(function () {
+      if (panel) panel.style.visibility = '';
+      if (fab) fab.style.visibility = '';
+      btn.disabled = false; btn.textContent = orig;
+      res.className = 'hp-msg err'; res.textContent = 'Screen capture unavailable here — use Attach or paste.';
+    });
   }
 
   // Upload screenshot to Supabase Storage → returns public URL
