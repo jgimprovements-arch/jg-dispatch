@@ -421,7 +421,7 @@ async function retryQueueItem(id) {
 }
 
 // Process a single queue item. Handles HEIC conversion + upload + retries.
-async function processQueueItem(id) {
+async function processQueueItem(id, batchMode = false) {
   const item = state.uploadQueue.find(q => q.id === id);
   if (!item) return;
   let file = await recallFile(id);
@@ -456,7 +456,11 @@ async function processQueueItem(id) {
 
       // Success — only now is it safe to discard the bytes.
       updateQueueItem(id, { status: 'done', documentId: doc.id });
-      pushDocumentToAlbi(doc);
+      // In a queue run, buffer the push so N files go to Albi as one batch call
+      // (firing them all at once bursts the Albi Zap and only one lands). A lone
+      // retry pushes immediately — one file never bursts.
+      if (batchMode) _albiPushBuffer.push(doc);
+      else pushDocumentToAlbi(doc);
       await dropFile(id);
       return;
     } catch (err) {
@@ -479,6 +483,7 @@ async function processQueueItem(id) {
 
 // Run all queued items with concurrency limit
 let _queueRunning = false;
+let _albiPushBuffer = []; // docs uploaded during a queue run, pushed to Albi as one batch per category
 async function runQueue() {
   if (_queueRunning) return;
   _queueRunning = true;
@@ -490,7 +495,25 @@ async function runQueue() {
       const queued = state.uploadQueue.filter(q => q.status === 'queued');
       if (!queued.length) break;
       const batch = queued.slice(0, UPLOAD_CONCURRENCY);
-      await Promise.all(batch.map(q => processQueueItem(q.id)));
+      await Promise.all(batch.map(q => processQueueItem(q.id, true)));
+    }
+    // Queue drained — push everything that uploaded to Albi as one batch per
+    // category, instead of N concurrent single-file calls the Zap only partly ingests.
+    if (_albiPushBuffer.length) {
+      const toPush = _albiPushBuffer.splice(0);
+      const byCat = new Map();
+      for (const d of toPush) {
+        const c = d.category || 'Documents';
+        if (!byCat.has(c)) byCat.set(c, []);
+        byCat.get(c).push(d);
+      }
+      for (const [cat, docs] of byCat) {
+        if (typeof pushDocumentBatchToAlbi === 'function') {
+          try { await pushDocumentBatchToAlbi(docs, cat); } catch (e) { console.warn('Albi batch push failed:', e); }
+        } else {
+          for (const d of docs) { try { await pushDocumentToAlbi(d); } catch (e) { console.warn('Albi push failed:', e); } }
+        }
+      }
     }
     // After queue drains, refresh the document grid
     await loadDocuments();
