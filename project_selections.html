@@ -430,7 +430,10 @@ function openSheet(selId) {
 
     // Send actions
     if (project.customer_email && approvalUrl && (status === 'draft' || status === 'awaiting_customer')) {
-      actions.push({ act: 'send-customer-approval', label: `📧 Send to ${esc(project.customer_name || 'customer')} for approval`, cls: 'warn' });
+      actions.push({ act: 'send-customer-approval', label: `📧 Email ${esc(project.customer_name || 'customer')} for approval`, cls: 'warn' });
+    }
+    if (project.customer_phone && approvalUrl && (status === 'draft' || status === 'awaiting_customer')) {
+      actions.push({ act: 'send-customer-approval-sms', label: `💬 Text ${esc(project.customer_name || 'customer')} the approval link`, cls: 'warn' });
     }
     if (project.customer_email && installApprovalUrl && (status === 'awaiting_customer_install' || status === 'vendor_approved')) {
       actions.push({ act: 'send-customer-install', label: `📧 Send install date to ${esc(project.customer_name || 'customer')}`, cls: 'warn' });
@@ -506,6 +509,7 @@ async function handleSelAction(act, s, urls) {
   if (act === 'copy-vendor')   return copy(urls.vendorUrl, 'Vendor link copied');
 
   if (act === 'send-customer-approval') return sendCustomerApproval(s, urls.approvalUrl);
+  if (act === 'send-customer-approval-sms') return sendCustomerApprovalSms(s, urls.approvalUrl);
   if (act === 'send-customer-install')  return sendCustomerInstall(s, urls.installApprovalUrl);
   if (act === 'send-vendor')            return sendVendor(s, urls.vendorUrl);
 }
@@ -522,9 +526,10 @@ async function sendCustomerApproval(s, url) {
   if (!confirm(`Send ${s.category} selection to ${p.customer_name} (${p.customer_email}) for approval?`)) return;
 
   const firstName = (p.customer_name || '').split(' ')[0] || 'there';
-  const vendor = s.vendor_sub?.company_name || s.vendor_name || 'our vendor';
+  const vendorName = s.vendor_sub?.company_name || s.vendor_name || '';
+  const vendorPart = vendorName ? ` from ${vendorName}` : '';
   const subject = `Selection for your approval — ${s.category}`;
-  const body = `Hi ${firstName},\n\nWe have a ${s.category} selection from ${vendor} ready for your review and approval. Please take a moment to look it over and confirm or request changes here:\n\n${url}\n\nIf anything looks off, reply to this email or call me directly.\n\nThanks,\nJG Restoration`;
+  const body = `Hi ${firstName},\n\nWe have a ${s.category} selection${vendorPart} ready for your review and approval. Please take a moment to look it over and confirm or request changes here:\n\n${url}\n\nIf anything looks off, reply to this email or call me directly.\n\nThanks,\nJG Restoration`;
 
   await fireHook(s, p, p.customer_email, p.customer_name, 'customer', subject, body);
   await sb.from('rebuild_selections').update({ status: 'awaiting_customer' }).eq('id', s.id);
@@ -536,6 +541,26 @@ async function sendCustomerApproval(s, url) {
   toast('Sent to customer');
 }
 
+async function sendCustomerApprovalSms(s, url) {
+  const p = state.project;
+  if (!p.customer_phone) { toast('No customer phone on file'); return; }
+  if (!confirm(`Text ${s.category} approval link to ${p.customer_name} (${fmtPhone(p.customer_phone)})?`)) return;
+
+  const firstName = (p.customer_name || '').split(' ')[0] || 'there';
+  const vendorName = s.vendor_sub?.company_name || s.vendor_name || '';
+  const vendorPart = vendorName ? ` from ${vendorName}` : '';
+  const body = `Hi ${firstName}, it's JG Restoration. Please review & approve your ${s.category} selection${vendorPart} here: ${url}  Questions? Reply here or call us.`;
+
+  await fireHook(s, p, null, p.customer_name, 'customer', null, body, { channel: 'sms', toPhone: p.customer_phone });
+  await sb.from('rebuild_selections').update({ status: 'awaiting_customer' }).eq('id', s.id);
+  await sb.from('rebuild_selections_history').insert({
+    selection_id: s.id, action: 'sent_to_customer', actor: state.userEmail || 'mobile-pwa',
+    details: `Customer approval link texted · ${fmtPhone(p.customer_phone)}`,
+  });
+  document.getElementById('selSheet')?.remove();
+  toast('Texted to customer');
+}
+
 async function sendCustomerInstall(s, url) {
   const p = state.project;
   if (!p.customer_email) { toast('No customer email on file'); return; }
@@ -543,9 +568,10 @@ async function sendCustomerInstall(s, url) {
   if (!confirm(`Send install date (${fmtDate(s.approved_install_date)}) to ${p.customer_name}?`)) return;
 
   const firstName = (p.customer_name || '').split(' ')[0] || 'there';
-  const vendor = s.vendor_sub?.company_name || s.vendor_name || 'our vendor';
+  const vendorName = s.vendor_sub?.company_name || s.vendor_name || '';
+  const confirmer = vendorName || 'Your installer';
   const subject = `Install date approval — ${s.category}`;
-  const body = `Hi ${firstName},\n\n${vendor} has confirmed your ${s.category} and is ready to schedule installation on ${fmtDate(s.approved_install_date)}.\n\nPlease review and confirm here:\n\n${url}\n\nIf this date doesn't work, you can request a different one through the link or call me directly.\n\nThanks,\nJG Restoration`;
+  const body = `Hi ${firstName},\n\n${confirmer} has confirmed your ${s.category} and is ready to schedule installation on ${fmtDate(s.approved_install_date)}.\n\nPlease review and confirm here:\n\n${url}\n\nIf this date doesn't work, you can request a different one through the link or call me directly.\n\nThanks,\nJG Restoration`;
 
   await fireHook(s, p, p.customer_email, p.customer_name, 'customer', subject, body);
   await sb.from('rebuild_selections_history').insert({
@@ -577,14 +603,29 @@ async function sendVendor(s, url) {
   toast('Sent to vendor');
 }
 
-async function fireHook(s, p, toEmail, toName, recipientType, subject, body) {
+function fmtPhone(v) {
+  const d = String(v || '').replace(/\D/g, '').replace(/^1/, '');
+  return d.length === 10 ? `(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}` : (v || '');
+}
+function toE164(v) {
+  let d = String(v || '').replace(/\D/g, '');
+  if (d.length === 10) d = '1' + d;
+  return d ? '+' + d : null;
+}
+
+async function fireHook(s, p, toEmail, toName, recipientType, subject, body, opts = {}) {
   // Log the outbound message for the audit trail BEFORE firing, then mark
   // sent after the hook returns. Same pattern as the WO reminder send so the
   // M&A diligence story stays consistent across mobile and desktop.
+  const channel = opts.channel || 'email';
+  const toPhone = opts.toPhone || null;
   const { data: msgData } = await sb.from('rebuild_messages').insert({
     project_id: p.id, recipient_type: recipientType,
-    recipient_name: toName, recipient_email: toEmail,
-    channel: 'email', direction: 'outbound', subject, body,
+    recipient_name: toName,
+    recipient_email: channel === 'email' ? toEmail : null,
+    recipient_phone: channel === 'sms' ? toPhone : null,
+    channel, direction: 'outbound',
+    subject: channel === 'sms' ? null : subject, body,
     sent_by_email: state.userEmail || p.albi_pm_email,
     sent_by_name: state.userEmail || 'JG Restoration', status: 'queued',
   }).select();
@@ -596,11 +637,13 @@ async function fireHook(s, p, toEmail, toName, recipientType, subject, body) {
       mode: 'no-cors',
       body: JSON.stringify({
         message_id: msgData?.[0]?.id, project_id: p.id, albi_project_id: p.albi_project_id,
-        job_number: p.albi_job_number, channel: 'email', to_email: toEmail,
+        job_number: p.albi_job_number, channel,
+        to_email: channel === 'email' ? toEmail : null,
+        to_phone: channel === 'sms' ? toE164(toPhone) : null,
         from_email: state.userEmail || p.albi_pm_email || 'info@jg-restoration.com',
         from_name: p.albi_pm_name || 'JG Restoration',
         recipient_name: toName, recipient_type: recipientType,
-        subject, body, attachment_count: 0, attachment_urls: '',
+        subject: channel === 'sms' ? null : subject, body, attachment_count: 0, attachment_urls: '',
       }),
     });
     if (msgData?.[0]) await sb.from('rebuild_messages').update({ status: 'sent' }).eq('id', msgData[0].id);
