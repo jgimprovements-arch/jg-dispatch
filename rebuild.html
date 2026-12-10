@@ -4391,6 +4391,11 @@ function renderSelectionRow(s) {
   const sl = statusLabels[s.status] || statusLabels.draft;
   const vendor = s.vendor_sub?.company_name || s.vendor_name || '—';
   const cost = s.total_cost ? '$' + Number(s.total_cost).toLocaleString(undefined,{minimumFractionDigits:2}) : '—';
+  const _locked = ['approved', 'install_scheduled'].includes(s.status);
+  const _admin = getUserRole() === 'admin';
+  const _approvedStamp = (s.status === 'approved' && s.customer_decided_at)
+    ? new Date(s.customer_decided_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: 'numeric' })
+    : null;
 
   // Proposed install dates from vendor (if present)
   const proposedDates = Array.isArray(s.proposed_install_dates) ? s.proposed_install_dates : [];
@@ -4425,6 +4430,7 @@ function renderSelectionRow(s) {
       </div>
       ${proposedHtml}
       ${installInfo}
+      ${_approvedStamp ? `<div style="background:#eaf5ee;border:1px solid var(--green);border-radius:6px;padding:8px 12px;margin:8px 0;font-size:12px;color:#1a2540;">✅ <b>Approved by customer</b> · ${_approvedStamp}${s.revision_count ? ` · after ${s.revision_count} revision${s.revision_count === 1 ? '' : 's'}` : ''} &nbsp;<span style="color:var(--muted);">🔒 locked</span></div>` : (s.revision_count ? `<div style="font-size:11px;color:var(--muted);margin:4px 0;">↻ Revised ${s.revision_count}× (customer requested changes)</div>` : '')}
       ${(Array.isArray(s.attachment_urls) && s.attachment_urls.length) ? `
       <div class="sel-thumbs" style="display:flex;gap:6px;flex-wrap:wrap;margin:8px 0;">
         ${s.attachment_urls.slice(0, 6).map(u => `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" loading="lazy" alt="Selection photo" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ee;display:block;"></a>`).join('')}
@@ -4432,7 +4438,7 @@ function renderSelectionRow(s) {
       </div>` : ''}
       ${s.customer_notes ? `<div class="sel-customer-note">💬 Customer: ${s.customer_notes}</div>` : ''}
       <div class="sel-actions">
-        <button class="btn" data-act="edit" data-id="${s.id}">✎ Edit</button>
+        ${(!_locked || _admin) ? `<button class="btn" data-act="edit" data-id="${s.id}">✎ Edit</button>` : `<span class="btn" style="opacity:.55;cursor:not-allowed;" title="Approved selections are locked — recreate to change, or ask an admin">🔒 Locked</span>`}
         ${s.status === 'awaiting_pm_review' ? `<button class="btn primary" data-act="review-vendor" data-id="${s.id}" style="background:var(--orange);border-color:var(--orange);">⚡ Review &amp; Pick Install Date</button>` : ''}
         ${s.status === 'awaiting_vendor' ? `<button class="btn" data-act="copy-vendor" data-id="${s.id}">🔗 Copy Vendor Link</button>` : ''}
         ${s.status === 'awaiting_vendor' ? `<button class="btn" data-act="email-vendor" data-id="${s.id}">✉ Email Vendor</button>` : ''}
@@ -4441,12 +4447,20 @@ function renderSelectionRow(s) {
         ${s.status === 'awaiting_customer' ? `<button class="btn" data-act="copy-customer" data-id="${s.id}">🔗 Copy Customer Link</button>` : ''}
         ${s.status === 'awaiting_customer_install' ? `<button class="btn" data-act="copy-install" data-id="${s.id}">🔗 Copy Install Approval Link</button>` : ''}
         ${s.status === 'install_scheduled' && !s.sub_notified_at ? `<button class="btn primary" data-act="notify-sub" data-id="${s.id}">→ Notify Sub</button>` : ''}
-        <button class="btn ghost-red" data-act="delete" data-id="${s.id}">Delete</button>
+        ${(!_locked || _admin) ? `<button class="btn ghost-red" data-act="delete" data-id="${s.id}">Delete</button>` : ''}
       </div>
     </div>`;
 }
 
 async function openSelectionEditor(selectionId) {
+  // Lock approved/scheduled selections: only an admin can open them (to view or delete).
+  if (selectionId) {
+    const _existing = state.selections.find(x => x.id === selectionId);
+    if (_existing && ['approved', 'install_scheduled'].includes(_existing.status) && getUserRole() !== 'admin') {
+      toast('🔒 This selection is approved and locked. Recreate it to make changes, or ask an admin to delete it.');
+      return;
+    }
+  }
   const isNew = !selectionId;
   const s = isNew ? {
     category: '',
@@ -4514,6 +4528,11 @@ async function openSelectionEditor(selectionId) {
         <div style="font-size:15px;color:#1a2540;margin:4px 0 2px;"><b>&ldquo;${esc(s.customer_notes)}&rdquo;</b></div>
         ${s.customer_decided_at ? `<div style="font-size:11px;color:var(--muted);">${fmtDate(s.customer_decided_at)}</div>` : ''}
         <div style="font-size:12px;color:var(--muted);margin-top:8px;">Update the selection below to address this, then set <b>Send to → Customer</b> and use <b>Save &amp; Send to Customer</b> to re-send for approval.</div>
+      </div>` : ''}
+      ${s.status === 'approved' ? `
+      <div class="sel-section" style="border-color:#2d9c5f;background:#eaf5ee;">
+        <div class="sel-section-title" style="color:#2d9c5f;">✅ Approved by customer${s.customer_decided_at ? ' · ' + new Date(s.customer_decided_at).toLocaleDateString() : ''}${s.revision_count ? ` · after ${s.revision_count} revision${s.revision_count === 1 ? '' : 's'}` : ''}</div>
+        <div style="font-size:12px;color:var(--muted);margin-top:4px;">🔒 Locked. To change it, create a new selection, or use Delete below to remove it.</div>
       </div>` : ''}
       <!-- SEND TO -->
       <div class="sel-section" style="border-color:var(--orange);">
@@ -10502,6 +10521,7 @@ function renderSelectionsRollup() {
             <div class="sel-rollup-card-meta">${esc(s.vendor_sub?.company_name || s.vendor_name || 'No vendor')}${s.total_cost ? ' · $' + Number(s.total_cost).toLocaleString(undefined,{maximumFractionDigits:0}) : ''}</div>
             ${(Array.isArray(s.attachment_urls) && s.attachment_urls.length) ? `<div style="display:flex;gap:4px;margin:8px 0;">${s.attachment_urls.slice(0, 3).map(u => `<img src="${esc(u)}" loading="lazy" alt="Selection photo" style="flex:1;min-width:0;height:88px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ee;display:block;">`).join('')}</div>${s.attachment_urls.length > 3 ? `<div style="font-size:10px;color:var(--muted);margin:-2px 0 4px;">+${s.attachment_urls.length - 3} more</div>` : ''}` : ''}
             ${(s.status === 'changes_requested' || s.status === 'rejected') && s.customer_notes ? `<div style="font-size:11px;color:#c0392b;background:#fff5f5;border:1px solid #f5c2c2;border-radius:5px;padding:4px 7px;margin:6px 0;">↻ ${esc(s.customer_notes)}</div>` : ''}
+            ${s.status === 'approved' ? `<div style="font-size:10px;color:#2d9c5f;margin:4px 0;">✅ Approved${s.customer_decided_at ? ' ' + new Date(s.customer_decided_at).toLocaleDateString(undefined,{month:'short',day:'numeric'}) : ''}${s.revision_count ? ` · ${s.revision_count} revision${s.revision_count === 1 ? '' : 's'}` : ''} · 🔒</div>` : (s.revision_count ? `<div style="font-size:10px;color:var(--muted);margin:4px 0;">↻ ${s.revision_count} revision${s.revision_count === 1 ? '' : 's'}</div>` : '')}
             <span class="sel-rollup-card-status" style="background:${statusColor[s.status] || 'var(--muted)'}20;color:${statusColor[s.status] || 'var(--muted)'};">${statusLabel[s.status] || s.status}</span>
           </div>
         `).join('')}
