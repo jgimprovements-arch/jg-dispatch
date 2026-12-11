@@ -622,22 +622,37 @@ function generateWorkOrderPdf(wo) {
     doc.text(w, margin, y); y += lineHeight;
   }
   y += 1.5;
-  const tc = [
-    'Standards: All work shall be performed in a professional, workmanlike manner and in compliance with applicable building codes and industry standards. Materials and equipment shall meet the quality specified in this Work Order.',
-    'Independent Contractor & Insurance: Contractor is an independent contractor, not an employee of JG Restoration, and shall maintain general liability and any legally required workers’ compensation insurance and licenses, and provide a certificate of insurance on request.',
-    'Changes: Any change to the scope, schedule, or price must be authorized in a written change order approved by both parties before the additional work proceeds. Verbal changes are not binding.',
-    'Warranty: Contractor warrants its workmanship for twelve (12) months from completion and shall promptly correct defective work at no additional cost to JG Restoration or the customer.',
-    'Safety & Compliance: Contractor shall follow all OSHA, site-specific, and legal safety and regulatory requirements and is responsible for its own crew, tools, and conduct on site.',
-    'Documentation & Payment: Contractor shall provide photo documentation of completed work and all documents required for payment (invoice and PO) as described in the Payment Terms above.',
+  const tcClauses = [
+    ['1. Scope of Work', 'This Work Order ("WO") defines the tasks, deliverables, and services to be performed by the Contractor/Vendor. All work must adhere to the specifications, timelines, and quality standards provided by JG Restoration.'],
+    ['2. Acceptance of Terms', 'By commencing work under this WO, the Contractor agrees to the terms and conditions stated herein. Any additional terms provided by the Contractor are not binding unless explicitly agreed upon in writing by JG Restoration.'],
+    ['3. Performance Standards', 'All work shall be performed professionally and in compliance with industry standards. Any materials or equipment used must meet the quality requirements specified in the WO. Any deviations from the agreed scope must be approved in writing.'],
+    ['4. Pricing and Payment', 'The agreed-upon compensation is outlined in the WO and is not subject to change without prior written consent. Payment will be made within 30 days upon receipt of an accurate invoice and confirmation that work has been completed to the satisfaction of JG Restoration. Payment may be withheld for incomplete or non-conforming work until issues are resolved.'],
+    ['5. Timeline and Deadlines', 'Time is of the essence. The Contractor must complete all work by the deadlines specified in the WO unless an extension is agreed upon in writing. Delays may result in penalties or termination of the WO.'],
+    ['6. Inspection and Approval', 'All completed work is subject to inspection by JG Restoration. If the work does not meet the specifications or quality standards, the Contractor will be required to correct deficiencies at their own expense. Final acceptance will occur only after all issues are resolved.'],
+    ['7. Change Orders', 'Any changes to the scope of work, schedule, or budget must be documented in a written change order and approved by both parties before implementation.'],
+    ['8. Warranties', 'The Contractor warrants that all work performed and materials provided will be free of defects and conform to the specifications of the WO. The warranty period is 1 year, during which the Contractor agrees to repair or replace defective work or materials at no additional cost.'],
+    ['9. Indemnification', "The Contractor shall indemnify and hold harmless JG Restoration, its employees, and agents from any claims, damages, or liabilities arising from the Contractor's performance of this WO, including any injury to persons or damage to property."],
+    ['10. Safety and Compliance', 'The Contractor must comply with all applicable safety laws, regulations, and standards. The Contractor is responsible for ensuring that all workers are properly trained and equipped to perform their tasks safely.'],
+    ['11. Insurance Requirements', "The Contractor shall maintain adequate insurance coverage, including general liability, workers' compensation, and any other insurance required by law or specified in the WO. Proof of insurance must be provided upon request."],
+    ['12. Confidentiality', 'Any information shared by JG Restoration for the purpose of this WO shall remain confidential and not be disclosed to third parties without written consent.'],
+    ['13. Termination', 'JG Restoration reserves the right to terminate this WO for convenience or cause upon written notice. Upon termination, the Contractor will be compensated for work satisfactorily completed up to the termination date.'],
+    ['14. Force Majeure', 'Neither party shall be held liable for delays or non-performance caused by circumstances beyond their reasonable control, including natural disasters, acts of government, or labor disputes.'],
+    ['15. Ownership of Work', 'All completed work, including any intellectual property created as part of the WO, becomes the sole property of JG Restoration upon acceptance and payment.'],
+    ['16. Governing Law', 'This WO shall be governed by and construed in accordance with the laws of the State of Wisconsin.'],
+    ['17. Dispute Resolution', 'In the event of a dispute, both parties agree to attempt resolution through good-faith negotiations. If unresolved, disputes may be submitted to arbitration or court proceedings, as appropriate.'],
+    ['18. Entire Agreement', 'This WO, together with any referenced documents, constitutes the entire agreement between the parties and supersedes any prior understandings.'],
+    ['19. Amendments', 'Any modifications to this WO must be agreed upon in writing by both parties.'],
   ];
-  let _tcN = 1;
-  for (const t of tc) {
-    const wrapped = doc.splitTextToSize(_tcN + '. ' + t, pageW - margin * 2);
-    for (const w of wrapped) {
+  for (const [h, body] of tcClauses) {
+    if (y > pageH - 20) { doc.addPage(); y = drawHeader(); }
+    doc.setFont('helvetica', 'bold'); doc.setTextColor(...NAVY); doc.setFontSize(8.5);
+    doc.text(h, margin, y); y += lineHeight;
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(...TEXT); doc.setFontSize(8.5);
+    for (const w of doc.splitTextToSize(body, pageW - margin * 2)) {
       if (y > pageH - 16) { doc.addPage(); y = drawHeader(); }
       doc.text(w, margin, y); y += lineHeight;
     }
-    y += 1.5; _tcN++;
+    y += 1.2;
   }
   y += 2;
 
