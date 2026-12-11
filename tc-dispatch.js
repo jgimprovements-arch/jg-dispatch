@@ -220,10 +220,14 @@
     reassign.innerHTML = '<div class="tcd-ra-sheet" id="tcd-ra-sheet"></div>';
     reassign.onclick = function(e) { if (e.target === reassign) closeReassign(); };
     document.body.appendChild(reassign);
-    insertEntryButton();
+    // Dispatch Board removed from the mobile app: its overlay reads the saved
+    // board_state (not the live Albi feed the desktop board uses), so it showed
+    // 0 jobs. Entry button disabled; re-enable this call to bring it back.
+    // insertEntryButton();
   }
 
   function insertEntryButton() {
+    return; // Dispatch Board removed from the mobile app — see note above. Delete this line to restore.
     if (document.getElementById('tcd-entry-btn')) return;
     var card = document.querySelector('.clock-card');
     if (!card) { setTimeout(insertEntryButton, 400); return; }
