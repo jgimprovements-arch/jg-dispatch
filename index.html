@@ -2114,7 +2114,12 @@ async function loadAlbiViaClaudeZapier(){
       pullProxyLocation('stevens',  'Stevens Point', cutoffDate)
     ]);
     const total = Object.keys(jobs).length;
-    showToast('✓ '+total+' active jobs loaded from Albi');
+    if (total > 0) {
+      showToast('✓ '+total+' active jobs loaded from Albi');
+    } else {
+      // Fetch succeeded but nothing matched — distinct from a failed fetch (which now throws above).
+      showApiError('Reached Albi, but 0 jobs matched the dispatch filters (status / type / location / date). If the desktop board shows jobs, hard-refresh — a stale cache may still be serving this device.');
+    }
     var s7=document.getElementById('s7');if(s7)s7.textContent=fmtT(new Date().getHours()+new Date().getMinutes()/60);
   } catch(e) {
     showApiError('Albi proxy error: '+e.message);
@@ -2126,8 +2131,17 @@ async function pullProxyLocation(locKey, locName, cutoffDate){
   let page=1, hasMore=true;
   while(hasMore){
     const url=PROXY_URL+'?pageSize=50&page='+page;
-    const r=await fetch(url);
-    if(!r.ok) break;
+    let r;
+    try {
+      r = await fetch(url, { cache: 'no-store' });
+    } catch(netErr) {
+      throw new Error(locName + ' request failed (network/CORS): ' + ((netErr && netErr.message) || netErr));
+    }
+    if(!r.ok){
+      let detail='';
+      try { detail = (await r.text()).slice(0,200); } catch(e){}
+      throw new Error(locName + ' proxy returned HTTP ' + r.status + (detail ? (' — ' + detail) : ''));
+    }
     const data=await r.json();
     const items=Array.isArray(data)?data:(data.data||data.results||data.projects||data.items||[]);
     if(!items.length){hasMore=false;break;}
