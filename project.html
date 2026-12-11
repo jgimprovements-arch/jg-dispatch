@@ -756,7 +756,7 @@ const state = {
   email: null, name: null, role: null,
   projects: [], fieldProjects: [],
   clockedIn: false, clockInfo: null,
-  notifCount: 0, search: '',
+  notifCount: 0, search: '', searchResults: null,
 };
 
 const $ = sel => document.querySelector(sel);
@@ -881,7 +881,14 @@ async function loadNotifications() {
 }
 
 function render() {
-  const list = state.role === 'field' ? state.fieldProjects : state.projects;
+  let list;
+  if (state.role === 'field') {
+    list = state.fieldProjects;
+  } else if (state.search && state.searchResults) {
+    list = state.searchResults; // server-side search across ALL projects (not just the loaded 150)
+  } else {
+    list = state.projects;
+  }
   const filtered = filterProjects(list);
   const isFieldTech = state.role === 'field';
   const sectionLabel = isFieldTech ? 'My Assigned Projects' : 'Projects';
@@ -1154,10 +1161,40 @@ document.getElementById('contactSheetBack').addEventListener('click', (e) => {
 });
 document.getElementById('saveContactSheet').addEventListener('click', saveContactSheet);
 
+// Search the full projects table (bypasses the 150-row list cap and the
+// close/lost status filter), so any job is findable by number, customer, or address.
+async function searchProjectsRemote(q) {
+  const term = String(q || '').replace(/[%,()]/g, ' ').trim();
+  if (term.length < 2) { state.searchResults = null; return; }
+  const like = `%${term}%`;
+  try {
+    const { data, error } = await sb.from('rebuild_projects')
+      .select('id, albi_project_id, albi_job_number, customer_name, customer_email, customer_phone, customer_email_secondary, property_address, market, albi_status, albi_status_normalized, albi_pm_name, albi_pm_email, scope_amount, insurance_carrier, insurance_claim_number, insurance_policy_number, insurance_adjuster_name, insurance_adjuster_email, insurance_adjuster_phone, updated_at')
+      .or(`albi_job_number.ilike.${like},customer_name.ilike.${like},property_address.ilike.${like}`)
+      .order('albi_project_id_num', { ascending: false, nullsFirst: false })
+      .limit(50);
+    if (error) { console.warn('[search] remote failed:', error.message); return; }
+    state.searchResults = data || [];
+  } catch (e) { console.warn('[search] remote error:', e); }
+}
+
 function wireSearch() {
+  let _searchTimer;
   $('#searchInput').addEventListener('input', (e) => {
     state.search = e.target.value;
-    render();
+    const q = state.search.trim();
+    clearTimeout(_searchTimer);
+    // Field techs only ever see their assigned projects (already loaded) — keep it local.
+    if (state.role === 'field' || q.length < 2) {
+      state.searchResults = null;
+      render();
+      return;
+    }
+    render(); // instant feedback from the loaded list…
+    _searchTimer = setTimeout(async () => { // …then widen to the whole table
+      await searchProjectsRemote(q);
+      render();
+    }, 250);
   });
 }
 
