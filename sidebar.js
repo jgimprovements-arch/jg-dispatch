@@ -187,6 +187,6 @@ body{padding-left:48px;box-sizing:border-box;}
 /* ── Help & Feedback widget — loads on every page ── */
 (function(){
   if (window.__jgHelpLoaded || document.getElementById('jg-help-fab')) return;
-  var s = document.createElement('script'); s.src = 'help-widget.js?v=2'; s.async = true;
+  var s = document.createElement('script'); s.src = 'help-widget.js?v=3'; s.async = true;
   document.head.appendChild(s);
 })();
