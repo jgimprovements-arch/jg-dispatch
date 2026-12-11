@@ -10838,11 +10838,13 @@ function openWoEditModal(woId) {
   // Get assignee name (sub OR carpenter)
   let assigneeName = wo.sub?.company_name || '';
   let assigneeEmail = wo.sub?.email || '';
+  let assigneePhone = wo.sub?.phone || '';
   let assigneeIsCarpenter = false;
   if (!assigneeName && wo.employee_id) {
     const emp = (state.employees || []).find(e => e.id === wo.employee_id);
     assigneeName = emp?.name || 'Carpenter';
     assigneeEmail = emp?.email || '';
+    assigneePhone = emp?.phone || '';
     assigneeIsCarpenter = true;
   }
   $('#woModalSubName').textContent = assigneeName;
@@ -10886,6 +10888,15 @@ function openWoEditModal(woId) {
     <input type="number" step="0.01" id="wo_amount" value="${wo.total_amount || ''}" ${isReadOnly ? 'disabled' : ''} placeholder="0.00">
     <label>${assigneeIsCarpenter ? 'Carpenter' : 'Sub'} Email ${assigneeEmail ? '<span style="font-size:11px;font-weight:500;color:var(--muted);text-transform:none;">(from profile — override if needed)</span>' : '<span style="font-size:11px;font-weight:500;color:var(--red);text-transform:none;">(not on file — add to send)</span>'}</label>
     <input type="email" id="wo_email" value="${esc(wo.sent_to_email || assigneeEmail || '')}" ${isReadOnly ? 'disabled' : ''} placeholder="${assigneeIsCarpenter ? 'carpenter@jg-restoration.com' : 'sub@example.com'}">
+    <label>${assigneeIsCarpenter ? 'Carpenter' : 'Sub'} Phone <span style="font-size:11px;font-weight:500;color:var(--muted);text-transform:none;">(for text)</span></label>
+    <input type="tel" id="wo_phone" value="${esc(wo.sent_to_phone || assigneePhone || '')}" ${isReadOnly ? 'disabled' : ''} placeholder="(920) 555-1234">
+    ${wo.status === 'draft' ? `
+    <label style="margin-top:10px;">Send by</label>
+    <div id="wo_channel" style="display:flex;gap:6px;">
+      <button type="button" class="btn primary ch-btn" data-ch="email" style="flex:1;">📧 Email</button>
+      <button type="button" class="btn ch-btn" data-ch="sms" style="flex:1;">💬 Text</button>
+      <button type="button" class="btn ch-btn" data-ch="both" style="flex:1;">Both</button>
+    </div>` : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
       <div>
         <label>Start Date</label>
@@ -10989,6 +11000,14 @@ function openWoEditModal(woId) {
   // Wire buttons
   modal.querySelectorAll('[data-wo-modal-act]').forEach(btn => {
     btn.addEventListener('click', () => handleWoModalAction(btn.dataset.woModalAct, wo, woUrl));
+  });
+  // Channel selector (email / text / both) for the Save & Send button
+  window._woSendChannel = 'email';
+  modal.querySelectorAll('#wo_channel .ch-btn').forEach(b => {
+    b.addEventListener('click', () => {
+      window._woSendChannel = b.dataset.ch;
+      modal.querySelectorAll('#wo_channel .ch-btn').forEach(x => x.classList.toggle('primary', x === b));
+    });
   });
   // Wire selection-row clicks
   modal.querySelectorAll('[data-wo-modal-sel]').forEach(row => {
@@ -11149,6 +11168,7 @@ async function handleWoModalAction(act, wo, woUrl) {
     scope_text: $('#wo_scope').value,
     payment_terms: $('#wo_terms').value,
     sent_to_email: $('#wo_email').value.trim() || null,
+    sent_to_phone: ($('#wo_phone') ? $('#wo_phone').value.trim() : '') || null,
   };
   if (act === 'save') {
     await sb.from('rebuild_work_orders').update(updates).eq('id', wo.id);
@@ -11169,15 +11189,16 @@ async function handleWoModalAction(act, wo, woUrl) {
     return;
   }
   if (act === 'save-and-send' || act === 'resend') {
+    const _ch = (act === 'save-and-send') ? (window._woSendChannel || 'email') : 'email';
     if (act === 'save-and-send') {
       updates.status = 'sent';
       updates.sent_at = new Date().toISOString();
-      updates.sent_via = 'email';
+      updates.sent_via = _ch;
     }
     await sb.from('rebuild_work_orders').update(updates).eq('id', wo.id);
     // Merge updates into local wo so sendWorkOrderToSub sees the new email/amount
     const updatedWo = Object.assign({}, wo, updates);
-    const sendRes = await sendWorkOrderToSub(updatedWo, woUrl);
+    const sendRes = await sendWorkOrderToSub(updatedWo, woUrl, _ch);
     await sb.from('rebuild_work_order_history').insert({ work_order_id: wo.id, action: act === 'resend' ? 'reminded' : 'sent', actor: state.pmEmail });
     if (act === 'resend') {
       await sb.from('rebuild_work_orders').update({
@@ -11188,7 +11209,8 @@ async function handleWoModalAction(act, wo, woUrl) {
     // Only claim success when the mailer actually accepted it. On failure,
     // sendWorkOrderToSub already surfaced a clear error toast + the Copy-link hint.
     if (sendRes && sendRes.ok) {
-      toast(act === 'resend' ? 'Reminder sent ✓' : `Sent to sub ✓ — ${sendRes.toEmail}`);
+      const dest = [sendRes.toEmail, sendRes.toPhone].filter(Boolean).join(' · ');
+      toast(act === 'resend' ? 'Reminder sent ✓' : `Sent to sub ✓${dest ? ' — ' + dest : ''}`);
     }
     modal.classList.remove('on');
     await loadWorkOrders();
@@ -11418,98 +11440,125 @@ async function sendBreakdownToSub(wo, woUrl) {
   document.getElementById('modalWoEdit')?.classList.remove('on');
 }
 
-async function sendWorkOrderToSub(wo, woUrl) {
+async function sendWorkOrderToSub(wo, woUrl, _ch = 'email') {
   // ─── TIER 2 GATE — contract must be signed before WOs can go out ───
-  // The Project tabs unlock at packet-sent so PMs can plan, but actually
-  // sending a WO to a subcontractor commits JG to external work. Block
-  // that until the customer signs the contract.
   const sendCheck = canSendExternal(state.activeProject);
   if (!sendCheck.ok) {
     alert('Cannot send work order:\n\n' + sendCheck.reason);
     return { ok: false, error: 'blocked: ' + sendCheck.reason };
   }
 
-  // ─── Freeze the line-items breakdown to the WO row ────────────────
-  // The sub-facing review page (wo.html) reads this snapshot to show what
-  // they're signing for. Snapshotting here (vs querying live in wo.html)
-  // means later PM edits to the underlying items can't silently change
-  // what the sub already agreed to — diligence-friendly immutability.
+  // ─── Freeze the line-items breakdown to the WO row ───
   try {
     const snapshot = _computeWoLineItemsSnapshot(wo);
     if (snapshot && snapshot.length) {
-      await sb.from('rebuild_work_orders')
-        .update({ line_items_snapshot: snapshot })
-        .eq('id', wo.id);
+      await sb.from('rebuild_work_orders').update({ line_items_snapshot: snapshot }).eq('id', wo.id);
       wo.line_items_snapshot = snapshot;
     }
-  } catch (e) {
-    // Soft-fail — don't block the WO send if snapshot prep blows up
-    console.warn('Line items snapshot failed:', e);
-  }
+  } catch (e) { console.warn('Line items snapshot failed:', e); }
 
   const sub = wo.sub || state.subs.find(s => s.id === wo.sub_id);
-  // Prefer override email entered in modal, fall back to sub profile email
   const toEmail = wo.sent_to_email || sub?.email;
-  if (!toEmail) {
+  const toPhone = wo.sent_to_phone || sub?.phone;
+  const wantEmail = _ch === 'email' || _ch === 'both';
+  const wantSms   = _ch === 'sms'   || _ch === 'both';
+  const p = state.activeProject;
+
+  // Need at least one usable channel for what was requested.
+  if (wantEmail && !toEmail && !wantSms) {
     toast('No email on file — add one in the WO, or use 🔗 Copy sign link to send it manually', true);
     await sb.from('rebuild_work_orders').update({ last_send_status: 'failed', last_send_at: new Date().toISOString(), last_send_error: 'No email on file' }).eq('id', wo.id);
     return { ok: false, error: 'no-email' };
   }
-  const p = state.activeProject;
-  // ─── CO Amendment flagging ───
-  // When wo.version > 1 AND wo.source_co_id is set, this WO is a CO-driven
-  // revision. We adjust the email subject + headline + intro so the sub
-  // immediately knows this supersedes a previous version.
+  if (wantSms && !toPhone && !wantEmail) {
+    toast('No phone on file — add one in the WO, or use 🔗 Copy sign link to send it manually', true);
+    await sb.from('rebuild_work_orders').update({ last_send_status: 'failed', last_send_at: new Date().toISOString(), last_send_error: 'No phone on file' }).eq('id', wo.id);
+    return { ok: false, error: 'no-phone' };
+  }
+
   const isRevision = (wo.version || 1) > 1;
   const isCoAmendment = isRevision && !!wo.source_co_id;
   const revisionTag = isCoAmendment ? ' [REVISED — CO Amendment]' : (isRevision ? ' [REVISED]' : '');
-  const introExtra = isCoAmendment
-    ? ` <b style="color:#C2410C;">This is a REVISED Work Order (v${wo.version})</b> — it supersedes the prior version due to a signed Change Order. Please review the appended Change Order scope section at the bottom.`
-    : isRevision
-      ? ` <b style="color:#C2410C;">This is a REVISED Work Order (v${wo.version})</b> — it supersedes the prior version.`
-      : '';
-  const body = buildBrandedEmail({
-    preheader: `Work Order${revisionTag} for ${p.albi_job_number || 'project'} — please review and sign`,
-    headline: `${isRevision ? 'Revised Work Order' : 'New Work Order'} — ${p.albi_job_number || 'Project'}`,
-    intro: `Hi ${sub?.primary_contact || sub?.company_name || 'there'}, please review the work order below and accept to confirm scope, pricing, and terms before starting work.${introExtra}`,
-    bodyHtml: `<p style="margin:0 0 12px;font-size:14px;color:#1a2540;line-height:1.5;"><b>Customer:</b> ${esc(p.customer_name || '')}<br><b>Address:</b> ${esc(p.property_address || '')}<br><b>Agreed amount:</b> ${wo.total_amount ? '$' + Number(wo.total_amount).toLocaleString() : 'TBD'}${isRevision ? `<br><b>Version:</b> v${wo.version}${isCoAmendment ? ' (CO amendment)' : ''}` : ''}</p>`,
-    ctaLabel: isRevision ? 'Review & Sign Revised Work Order' : 'Review & Sign Work Order',
-    ctaUrl: woUrl,
-    signoffName: state.pmName || 'JG Restoration',
-    signoffPhone: p.albi_pm_phone || '(920) 428-4200',
-  });
-  const subject = `Work Order${revisionTag} — ${p.albi_job_number || 'Project'} (please sign)`;
-  // Real delivery via the platform mailer — it returns success/failure, unlike the
-  // old no-cors Zapier fire-and-forget that reported "sent" even when nothing went.
-  try {
-    await sendViaPlatformMailer({
-      from: p.albi_pm_email || state.pmEmail || 'info@jg-restoration.com',
-      to: toEmail,
-      subject,
-      html: body,
+
+  let emailOk = false, smsOk = false, sendErr = null;
+
+  // ─── EMAIL (platform mailer → Gmail) ───
+  if (wantEmail && toEmail) {
+    const introExtra = isCoAmendment
+      ? ` <b style="color:#C2410C;">This is a REVISED Work Order (v${wo.version})</b> — it supersedes the prior version due to a signed Change Order. Please review the appended Change Order scope section at the bottom.`
+      : isRevision
+        ? ` <b style="color:#C2410C;">This is a REVISED Work Order (v${wo.version})</b> — it supersedes the prior version.`
+        : '';
+    const body = buildBrandedEmail({
+      preheader: `Work Order${revisionTag} for ${p.albi_job_number || 'project'} — please review and sign`,
+      headline: `${isRevision ? 'Revised Work Order' : 'New Work Order'} — ${p.albi_job_number || 'Project'}`,
+      intro: `Hi ${sub?.primary_contact || sub?.company_name || 'there'}, please review the work order below and accept to confirm scope, pricing, and terms before starting work.${introExtra}`,
+      bodyHtml: `<p style="margin:0 0 12px;font-size:14px;color:#1a2540;line-height:1.5;"><b>Customer:</b> ${esc(p.customer_name || '')}<br><b>Address:</b> ${esc(p.property_address || '')}<br><b>Agreed amount:</b> ${wo.total_amount ? '$' + Number(wo.total_amount).toLocaleString() : 'TBD'}${isRevision ? `<br><b>Version:</b> v${wo.version}${isCoAmendment ? ' (CO amendment)' : ''}` : ''}</p>`,
+      ctaLabel: isRevision ? 'Review & Sign Revised Work Order' : 'Review & Sign Work Order',
+      ctaUrl: woUrl,
+      signoffName: state.pmName || 'JG Restoration',
+      signoffPhone: p.albi_pm_phone || '(920) 428-4200',
     });
-  } catch (e) {
-    console.error('WO email send failed:', e);
-    toast('⚠ Email did NOT send (' + (e.message || 'unknown') + ') — use 🔗 Copy sign link to deliver it manually', true);
-    await sb.from('rebuild_work_orders').update({ last_send_status: 'failed', last_send_at: new Date().toISOString(), last_send_error: String(e.message || 'send failed').slice(0, 300) }).eq('id', wo.id);
-    return { ok: false, error: e.message || 'send failed', toEmail };
+    const subject = `Work Order${revisionTag} — ${p.albi_job_number || 'Project'} (please sign)`;
+    try {
+      await sendViaPlatformMailer({
+        from: p.albi_pm_email || state.pmEmail || 'info@jg-restoration.com',
+        to: toEmail, subject, html: body,
+      });
+      emailOk = true;
+      try {
+        await sb.from('rebuild_messages').insert({
+          project_id: p.id, direction: 'outbound', channel: 'email', status: 'sent',
+          subject, body: `Work Order sent for signature to ${sub?.company_name || toEmail} — ${toEmail}`,
+          recipient_type: 'subcontractor', recipient_name: sub?.company_name || sub?.primary_contact || '',
+          recipient_email: toEmail, sent_by_name: state.pmName, sent_by_email: state.pmEmail,
+        });
+      } catch (e) { console.warn('WO email message log failed:', e); }
+    } catch (e) {
+      console.error('WO email send failed:', e);
+      sendErr = sendErr || e;
+      toast('⚠ Email did NOT send (' + (e.message || 'unknown') + ') — use 🔗 Copy sign link to deliver it manually', true);
+    }
   }
-  // Audit trail: log the WO send to the project message thread (previously untracked).
-  try {
-    await sb.from('rebuild_messages').insert({
-      project_id: p.id,
-      direction: 'outbound', channel: 'email', status: 'sent',
-      subject,
-      body: `Work Order sent for signature to ${sub?.company_name || toEmail} — ${toEmail}`,
-      recipient_type: 'subcontractor',
-      recipient_name: sub?.company_name || sub?.primary_contact || '',
-      recipient_email: toEmail,
-      sent_by_name: state.pmName,
-      sent_by_email: state.pmEmail,
-    });
-  } catch (e) { console.warn('WO message log failed:', e); }
-  await sb.from('rebuild_work_orders').update({ last_send_status: 'sent', last_send_at: new Date().toISOString(), last_send_error: null }).eq('id', wo.id);
-  return { ok: true, toEmail };
+
+  // ─── SMS (same MESSAGE_HOOK path as sub/customer texts) ───
+  if (wantSms && toPhone) {
+    const smsBody = `JG Restoration — ${isRevision ? 'Revised Work Order' : 'Work Order'} for ${p.albi_job_number || 'your project'}. Please review & sign: ${woUrl}  Questions? Call (920) 428-4200.`;
+    try {
+      const { data: msgData } = await sb.from('rebuild_messages').insert({
+        project_id: p.id, direction: 'outbound', channel: 'sms', status: 'queued',
+        subject: null, body: smsBody,
+        recipient_type: 'subcontractor', recipient_name: sub?.company_name || sub?.primary_contact || '',
+        recipient_phone: toPhone, sent_by_name: state.pmName, sent_by_email: state.pmEmail,
+      }).select();
+      await fetch(MESSAGE_HOOK, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, mode: 'no-cors',
+        body: JSON.stringify({
+          message_id: msgData?.[0]?.id, project_id: p.id, albi_project_id: p.albi_project_id, job_number: p.albi_job_number,
+          channel: 'sms', to_phone: toE164(toPhone),
+          from_email: p.albi_pm_email || state.pmEmail || 'info@jg-restoration.com', from_name: 'JG Restoration',
+          recipient_name: sub?.company_name || sub?.primary_contact || '', recipient_type: 'subcontractor',
+          subject: null, body: smsBody,
+        }),
+      });
+      if (msgData?.[0]) await sb.from('rebuild_messages').update({ status: 'sent' }).eq('id', msgData[0].id);
+      smsOk = true;
+    } catch (e) {
+      console.error('WO text send failed:', e);
+      sendErr = sendErr || e;
+      toast('⚠ Text did NOT send (' + (e.message || 'unknown') + ') — use 🔗 Copy sign link to deliver it manually', true);
+    }
+  }
+
+  const anyOk = emailOk || smsOk;
+  await sb.from('rebuild_work_orders').update({
+    last_send_status: anyOk ? 'sent' : 'failed',
+    last_send_at: new Date().toISOString(),
+    last_send_error: anyOk ? null : String((sendErr && sendErr.message) || 'send failed').slice(0, 300),
+  }).eq('id', wo.id);
+  return anyOk
+    ? { ok: true, toEmail: emailOk ? toEmail : null, toPhone: smsOk ? toPhone : null }
+    : { ok: false, error: (sendErr && sendErr.message) || 'send failed', toEmail };
 }
 
 // ─────────── FINANCIALS TAB ───────────
