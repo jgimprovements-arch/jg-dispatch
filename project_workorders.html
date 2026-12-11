@@ -169,6 +169,7 @@ const SB_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsIn
 const MESSAGE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvule41/';
 const ALBI_NOTE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvugxag/';
 const sb = createClient(SB_URL, SB_ANON);
+function toE164(v){ let d=String(v||'').replace(/\D/g,''); if(d.length===10) d='1'+d; return d ? '+'+d : null; }
 
 const params = new URLSearchParams(window.location.search);
 const projectId = params.get('p');
@@ -473,12 +474,15 @@ function woCard(wo) {
 
       <div class="wo-actions">
         <button class="wo-action" data-act="view-items" data-id="${wo.id}">📋 Items</button>
+        ${wo.accept_token ? `<button class="wo-action" data-act="print" data-id="${wo.id}">🖨 Print</button>` : ''}
         ${['signed','converted_to_po','invoice_received'].includes(wo.status) ? `<button class="wo-action" data-act="view-signed" data-id="${wo.id}">📄 Signed Agreement</button>` : ''}
         ${wo.status === 'sent' ? `<button class="wo-action" data-act="copy-link" data-id="${wo.id}">📋 Copy Sign Link</button>` : ''}
         ${wo.status === 'sent' ? `<button class="wo-action primary" data-act="resend" data-id="${wo.id}">📧 Resend</button>` : ''}
+        ${wo.status === 'sent' && (wo.sent_to_phone || sub.phone) ? `<button class="wo-action" data-act="resend-sms" data-id="${wo.id}">💬 Text</button>` : ''}
         ${wo.status === 'signed' ? `<button class="wo-action primary" data-act="convert-to-po" data-id="${wo.id}">→ Convert to PO</button>` : ''}
         ${wo.status === 'converted_to_po' ? `<button class="wo-action" data-act="copy-invoice-link" data-id="${wo.id}">📋 Copy Invoice Link</button>` : ''}
         ${wo.status === 'converted_to_po' ? `<button class="wo-action primary" data-act="resend-po" data-id="${wo.id}">📧 Resend PO</button>` : ''}
+        ${wo.status === 'converted_to_po' && (wo.sent_to_phone || sub.phone) ? `<button class="wo-action" data-act="resend-po-sms" data-id="${wo.id}">💬 Text PO</button>` : ''}
         ${sub.phone ? `<a class="wo-action" href="tel:${sub.phone}">📞 Call</a>` : ''}
       </div>
     </div>
@@ -507,35 +511,51 @@ async function handleAction(act, woId) {
     return;
   }
 
+  if (act === 'print') {
+    if (!wo.accept_token) { toast('No agreement link on this WO'); return; }
+    const url = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}wo.html?t=${wo.accept_token}&print=1`;
+    window.open(url, '_blank');
+    return;
+  }
+
   if (act === 'copy-invoice-link') {
     const url = `${location.origin}${location.pathname.replace(/[^/]*$/, '')}invoice.html?t=${wo.po_invoice_token}`;
     navigator.clipboard.writeText(url).then(() => toast('Invoice link copied'));
     return;
   }
 
-  if (act === 'resend' || act === 'resend-po') {
-    if (!confirm(act === 'resend' ? 'Resend Work Order email to sub?' : 'Resend PO email to sub?')) return;
+  if (act === 'resend' || act === 'resend-po' || act === 'resend-sms' || act === 'resend-po-sms') {
+    const isSms = act.endsWith('-sms');
+    const isPo = act === 'resend-po' || act === 'resend-po-sms';
     const sub = wo.sub || {};
     const toEmail = wo.sent_to_email || sub.email;
-    if (!toEmail) { toast('No sub email on file'); return; }
+    const toPhone = wo.sent_to_phone || sub.phone;
+    if (isSms && !toPhone) { toast('No sub phone on file'); return; }
+    if (!isSms && !toEmail) { toast('No sub email on file'); return; }
+    if (!confirm(isSms
+      ? `Text ${isPo ? 'PO invoice reminder' : 'sign reminder'} to the sub?`
+      : (isPo ? 'Resend PO email to sub?' : 'Resend Work Order email to sub?'))) return;
     const p = state.project;
-    const isPo = act === 'resend-po';
     const link = isPo
       ? `${location.origin}${location.pathname.replace(/[^/]*$/, '')}invoice.html?t=${wo.po_invoice_token}`
       : `${location.origin}${location.pathname.replace(/[^/]*$/, '')}wo.html?t=${wo.accept_token}`;
+    const emailSubject = isPo ? `Reminder: PO ${wo.po_number} — please upload invoice` : `Reminder: please sign Work Order for ${p.albi_job_number || 'project'}`;
+    const emailBody = `Hi ${sub.primary_contact || sub.company_name || ''},\n\nJust a reminder — please ${isPo ? 'upload your invoice' : 'review and sign the work order'} at:\n\n${link}\n\nThanks,\nJG Restoration`;
+    const smsBody = `JG Restoration reminder — please ${isPo ? 'upload your invoice' : 'review & sign your work order'} for ${p.albi_job_number || 'your project'}: ${link}`;
     try {
       await fetch(MESSAGE_HOOK, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          channel: 'email',
-          to_email: toEmail,
-          from_email: p.albi_pm_email || 'josh@jg-restoration.com',
+          channel: isSms ? 'sms' : 'email',
+          to_email: isSms ? null : toEmail,
+          to_phone: isSms ? toE164(toPhone) : null,
+          from_email: p.albi_pm_email || 'info@jg-restoration.com',
           from_name: 'JG Restoration',
           recipient_name: sub.primary_contact || sub.company_name,
           recipient_type: 'sub',
-          subject: isPo ? `Reminder: PO ${wo.po_number} — please upload invoice` : `Reminder: please sign Work Order for ${p.albi_job_number || 'project'}`,
-          body: `Hi ${sub.primary_contact || sub.company_name || ''},\n\nJust a reminder — please ${isPo ? 'upload your invoice' : 'review and sign the work order'} at:\n\n${link}\n\nThanks,\nJG Restoration`,
+          subject: isSms ? null : emailSubject,
+          body: isSms ? smsBody : emailBody,
           attachment_count: 0, attachment_urls: '',
         }),
         mode: 'no-cors',
@@ -547,7 +567,7 @@ async function handleAction(act, woId) {
       await sb.from('rebuild_work_order_history').insert({
         work_order_id: wo.id, action: 'reminded', actor: 'mobile-pwa',
       });
-      toast('Reminder sent');
+      toast(isSms ? 'Text reminder sent' : 'Reminder sent');
     } catch (e) { console.error(e); toast('Send failed'); }
     return;
   }
