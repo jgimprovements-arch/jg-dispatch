@@ -21,8 +21,11 @@
 
   // ─────────── CONFIG ───────────
   var CFG = {
-    guideUrl: 'guide.html',
-    feedbackHook: window.JG_FEEDBACK_HOOK || '__FEEDBACK_HOOK__',   // ← paste Zapier hook URL
+    // Page-aware guide: the dispatch board (index.html) opens its own guide;
+    // every other page opens the rebuild training guide. Override anywhere with
+    // window.JG_GUIDE_URL before this script loads.
+    guideUrl: window.JG_GUIDE_URL || (pageName() === 'index.html' ? 'dispatch-guide.html' : 'guide.html'),
+    feedbackHook: window.JG_FEEDBACK_HOOK || 'https://hooks.zapier.com/hooks/catch/12653197/MWTgJbtNwuvChV79/',
     fallbackEmail: window.JG_FEEDBACK_EMAIL || '__CONTACT_EMAIL__', // ← backup inbox (replace placeholder)
     token: 'jg-platform-feedback'
   };
