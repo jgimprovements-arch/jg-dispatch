@@ -3,11 +3,16 @@
  * =======================================
  * Floating "?" button on every page. Opens a panel with:
  *   1. A link to the full training guide (guide.html)
- *   2. A "Report an issue / request a change" form that reaches Josh,
- *      with an optional screenshot (attach or paste from clipboard).
+ *   2. A "Report an issue / request a change" form that reaches Josh
  *
- * LOAD (one line, already cascades to every page via sidebar.js):
+ * HOW TO LOAD (one line, already cascades to every page via sidebar.js):
  *   <script src="help-widget.js"></script>
+ *
+ * CONFIG (two values, set once below):
+ *   FEEDBACK_HOOK  – your Zapier catch-hook URL (routes the message to Josh's inbox).
+ *   CONTACT_EMAIL  – only used as a backup if the hook ever fails: the form then
+ *                    opens the user's own mail app addressed here. Replace the
+ *                    placeholder with the address you want backups to go to.
  */
 (function () {
   'use strict';
@@ -16,25 +21,50 @@
 
   // ─────────── CONFIG ───────────
   var CFG = {
-    guideUrl: 'guide.html',
+    // Page-aware guide: the dispatch board (index.html) opens its own guide;
+    // every other page opens the rebuild training guide. Override anywhere with
+    // window.JG_GUIDE_URL before this script loads.
+    guideUrl: window.JG_GUIDE_URL || (pageName() === 'index.html' ? 'dispatch-guide.html' : 'guide.html'),
     feedbackHook: window.JG_FEEDBACK_HOOK || 'https://hooks.zapier.com/hooks/catch/12653197/MWTgJbtNwuvChV79/',
-    fallbackEmail: window.JG_FEEDBACK_EMAIL || '__CONTACT_EMAIL__', // backup mailto only
-    token: 'jg-platform-feedback',
-    // Supabase Storage for screenshots (publishable/anon key — safe in client)
-    sbUrl: 'https://nuykvchgecpiuikoerze.supabase.co',
-    sbKey: 'sb_publishable_TEFfboNhwaW6Qdgh_jQ8lA_oatDH11B',
-    bucket: 'feedback-shots'
+    fallbackEmail: window.JG_FEEDBACK_EMAIL || '__CONTACT_EMAIL__', // ← backup inbox (replace placeholder)
+    token: 'jg-platform-feedback'
   };
 
-  var pendingShot = null; // { blob, name, previewUrl }
+  // ─────────── SCREENSHOT UPLOAD (public anon config, same as the app) ───────────
+  var SB_URL = 'https://nuykvchgecpiuikoerze.supabase.co';
+  var SB_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s';
+  var _sbPromise = null;
+  function getSB() {
+    if (_sbPromise) return _sbPromise;
+    _sbPromise = import('https://esm.sh/@supabase/supabase-js@2')
+      .then(function (m) { return m.createClient(SB_URL, SB_ANON); });
+    return _sbPromise;
+  }
+  // Uploads the attached image to the shared documents bucket and returns a public URL.
+  function uploadScreenshot(file) {
+    return getSB().then(function (sb) {
+      var safe = (file.name || 'screenshot.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
+      var path = 'feedback/' + Date.now() + '-' + safe;
+      return sb.storage.from('rebuild-documents')
+        .upload(path, file, { contentType: file.type || 'image/png', upsert: false })
+        .then(function (up) {
+          if (up.error) throw up.error;
+          return sb.storage.from('rebuild-documents').getPublicUrl(path).data.publicUrl;
+        });
+    });
+  }
 
-  // ─────────── USER (same source as sidebar.js) ───────────
+  // ─────────── CURRENT USER (same source as sidebar.js) ───────────
   function getUser() {
-    try { var c = localStorage.getItem('jg_platform_user'); if (c) return JSON.parse(c); } catch (e) {}
+    try {
+      var c = localStorage.getItem('jg_platform_user');
+      if (c) return JSON.parse(c);
+    } catch (e) {}
     return window.JG_USER || window._user || null;
   }
   function userLabel() {
-    var u = getUser(); if (!u) return '';
+    var u = getUser();
+    if (!u) return '';
     return (u.name || u.given_name || '') + (u.email ? ' <' + u.email + '>' : '');
   }
   function pageName() {
@@ -61,68 +91,104 @@
 #jg-help-panel .hp-head{background:linear-gradient(120deg,#0d2d5e,#13325c);color:#fff;padding:16px 18px;}
 #jg-help-panel .hp-head h3{margin:0;font-size:16px;font-weight:700;}
 #jg-help-panel .hp-head p{margin:3px 0 0;font-size:12px;color:#cfdcef;}
-#jg-help-panel .hp-body{padding:16px 18px 18px;max-height:min(74vh,620px);overflow-y:auto;}
+#jg-help-panel .hp-body{padding:16px 18px 18px;max-height:min(70vh,560px);overflow-y:auto;}
 #jg-help-panel .hp-guide{display:flex;align-items:center;gap:10px;width:100%;text-decoration:none;
   background:#f6f8fb;border:1px solid #e4e8ef;border-radius:11px;padding:12px 14px;color:#0d2d5e;
   font-weight:600;font-size:14px;margin-bottom:16px;transition:background .15s;}
 #jg-help-panel .hp-guide:hover{background:#eef3fb;}
 #jg-help-panel .hp-guide .ic{font-size:20px;}
 #jg-help-panel .hp-guide .ar{margin-left:auto;color:#5a6679;font-weight:700;}
-#jg-help-panel .hp-lbl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;color:#5a6679;margin:0 0 7px;}
-#jg-help-panel .hp-ctx{font-size:12px;color:#5a6679;background:#f6f8fb;border-radius:8px;padding:7px 10px;margin:0 0 10px;border:1px solid #eef0f4;}
+#jg-help-panel .hp-lbl{font-size:11px;font-weight:700;letter-spacing:.06em;text-transform:uppercase;
+  color:#5a6679;margin:0 0 7px;}
+#jg-help-panel .hp-ctx{font-size:12px;color:#5a6679;background:#f6f8fb;border-radius:8px;
+  padding:7px 10px;margin:0 0 10px;border:1px solid #eef0f4;}
 #jg-help-panel .hp-ctx b{color:#1a2230;}
-#jg-help-panel textarea{width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:10px;padding:10px 12px;font:inherit;font-size:14px;resize:vertical;min-height:88px;color:#1a2230;}
+#jg-help-panel textarea{width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:10px;
+  padding:10px 12px;font:inherit;font-size:14px;resize:vertical;min-height:92px;color:#1a2230;}
 #jg-help-panel textarea:focus{outline:none;border-color:#e85d04;box-shadow:0 0 0 3px rgba(232,93,4,.12);}
-#jg-help-panel .hp-capture{display:flex;align-items:center;justify-content:center;gap:7px;width:100%;margin-top:10px;background:#eef3fb;border:1px solid #cfe0f5;border-radius:10px;padding:10px;font:inherit;font-size:13.5px;font-weight:700;color:#1d4ed8;cursor:pointer;transition:background .15s;}
-#jg-help-panel .hp-capture:hover{background:#e3edfb;}
-#jg-help-panel .hp-capture:disabled{opacity:.6;cursor:default;}
-#jg-help-panel .hp-attach{display:flex;align-items:center;gap:8px;margin-top:8px;}
-#jg-help-panel .hp-attach button{display:inline-flex;align-items:center;gap:6px;background:#fff;border:1px solid #d7dce6;border-radius:9px;padding:7px 11px;font:inherit;font-size:12.5px;font-weight:600;color:#0d2d5e;cursor:pointer;transition:background .15s,border-color .15s;}
-#jg-help-panel .hp-attach button:hover{background:#f6f8fb;border-color:#b9c2d2;}
-#jg-help-panel .hp-attach .hint{font-size:11.5px;color:#8b94a5;}
-#jg-help-panel .hp-preview{display:none;align-items:center;gap:10px;margin-top:10px;background:#f6f8fb;border:1px solid #e4e8ef;border-radius:10px;padding:8px 10px;}
-#jg-help-panel .hp-preview.show{display:flex;}
-#jg-help-panel .hp-preview img{width:46px;height:46px;object-fit:cover;border-radius:7px;border:1px solid #d7dce6;}
-#jg-help-panel .hp-preview .nm{font-size:12px;color:#5a6679;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;}
-#jg-help-panel .hp-preview .rm{background:none;border:none;color:#a33;font-weight:700;cursor:pointer;font-size:16px;line-height:1;padding:2px 4px;}
-#jg-help-panel .hp-send{margin-top:12px;width:100%;background:#e85d04;color:#fff;border:none;border-radius:10px;padding:11px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;transition:background .15s;}
+#jg-help-panel .hp-attach-row{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;}
+#jg-help-panel .hp-attach-btn{display:inline-flex;align-items:center;gap:6px;background:#f6f8fb;border:1px solid #d7dce6;
+  border-radius:9px;padding:8px 12px;font-size:13px;font-weight:600;color:#0d2d5e;cursor:pointer;}
+#jg-help-panel .hp-attach-btn:hover{background:#eef3fb;}
+#jg-help-panel .hp-attach-name{font-size:12px;color:#5a6679;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;}
+#jg-help-panel .hp-attach-tip{font-size:11px;color:#8b94a5;margin:6px 0 0;}
+#jg-help-panel .hp-thumb-wrap{position:relative;margin-top:8px;display:none;}
+#jg-help-panel .hp-thumb{max-width:100%;max-height:120px;border-radius:9px;border:1px solid #e4e8ef;display:block;}
+#jg-help-panel .hp-thumb-x{position:absolute;top:-8px;right:-8px;width:22px;height:22px;border-radius:50%;
+  background:#0d2d5e;color:#fff;border:2px solid #fff;cursor:pointer;font-size:14px;line-height:1;
+  display:flex;align-items:center;justify-content:center;padding:0;}
+#jg-help-panel .hp-send{margin-top:10px;width:100%;background:#e85d04;color:#fff;border:none;border-radius:10px;
+  padding:11px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;transition:background .15s;}
 #jg-help-panel .hp-send:hover{background:#cf5103;}
 #jg-help-panel .hp-send:disabled{background:#f0a877;cursor:default;}
 #jg-help-panel .hp-note{font-size:11px;color:#8b94a5;margin:9px 0 0;text-align:center;}
 #jg-help-panel .hp-msg{font-size:13px;border-radius:9px;padding:10px 12px;margin-top:10px;display:none;}
 #jg-help-panel .hp-msg.ok{display:block;background:#eafaf0;border:1px solid #bfe9cf;color:#1f7a44;}
 #jg-help-panel .hp-msg.err{display:block;background:#fdf1f1;border:1px solid #f3cccc;color:#a33;}
-@media(max-width:560px){ #jg-help-panel{right:8px;left:8px;width:auto;bottom:80px;} }
+@media(max-width:560px){
+  #jg-help-panel{right:8px;left:8px;width:auto;bottom:80px;}
+}
 `;
 
   // ─────────── BUILD ───────────
+  // ─────────── ATTACHMENT STATE (file-pick or paste) ───────────
+  var _attachment = null;
+  function setAttachment(file) {
+    if (!file) return;
+    _attachment = file;
+    var nameEl = document.getElementById('hp-file-name');
+    var wrap = document.getElementById('hp-thumb-wrap');
+    var thumb = document.getElementById('hp-thumb');
+    if (nameEl) nameEl.textContent = file.name || 'pasted image';
+    if (wrap && thumb) {
+      var rd = new FileReader();
+      rd.onload = function (e) { thumb.src = e.target.result; wrap.style.display = 'inline-block'; };
+      rd.readAsDataURL(file);
+    }
+  }
+  function clearAttachment() {
+    _attachment = null;
+    var fi = document.getElementById('hp-file'); if (fi) fi.value = '';
+    var nm = document.getElementById('hp-file-name'); if (nm) nm.textContent = '';
+    var wr = document.getElementById('hp-thumb-wrap'); if (wr) wr.style.display = 'none';
+    var th = document.getElementById('hp-thumb'); if (th) th.src = '';
+  }
+
   function build() {
     if (!document.getElementById('jg-help-css')) {
-      var st = document.createElement('style'); st.id = 'jg-help-css'; st.textContent = CSS;
+      var st = document.createElement('style');
+      st.id = 'jg-help-css';
+      st.textContent = CSS;
       document.head.appendChild(st);
     }
 
     var fab = document.createElement('button');
-    fab.id = 'jg-help-fab'; fab.setAttribute('aria-label', 'Help & feedback'); fab.innerHTML = '?';
+    fab.id = 'jg-help-fab';
+    fab.setAttribute('aria-label', 'Help & feedback');
+    fab.innerHTML = '?';
     document.body.appendChild(fab);
 
     var panel = document.createElement('div');
     panel.id = 'jg-help-panel';
     panel.innerHTML =
-      '<div class="hp-head"><h3>Help &amp; Feedback</h3><p>Look up how a page works, or flag something for Josh.</p></div>' +
+      '<div class="hp-head"><h3>Help &amp; Feedback</h3>' +
+      '<p>Look up how a page works, or flag something for Josh.</p></div>' +
       '<div class="hp-body">' +
         '<a class="hp-guide" href="' + CFG.guideUrl + '" target="_blank" rel="noopener">' +
           '<span class="ic">📘</span><span>Open the training guide</span><span class="ar">↗</span></a>' +
         '<p class="hp-lbl">Report an issue / request a change</p>' +
         '<div class="hp-ctx">About this page: <b id="hp-page"></b></div>' +
         '<textarea id="hp-text" placeholder="What\'s wrong, or what would you like changed? Be specific — e.g. ‘the margin tile shows the wrong number on split trades.’"></textarea>' +
-        '<button type="button" id="hp-capture-btn" class="hp-capture">📸 Capture this screen</button>' +
-        '<div class="hp-attach">' +
-          '<button type="button" id="hp-attach-btn">📎 Attach a file</button>' +
-          '<span class="hint">or paste an image (Ctrl/Cmd+V)</span>' +
-          '<input type="file" id="hp-file" accept="image/*" style="display:none">' +
+        '<div class="hp-attach-row">' +
+          '<label class="hp-attach-btn" for="hp-file">📎 Attach / paste a screenshot</label>' +
+          '<input type="file" id="hp-file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;">' +
+          '<span class="hp-attach-name" id="hp-file-name"></span>' +
         '</div>' +
-        '<div class="hp-preview" id="hp-preview"><img id="hp-thumb" alt=""><span class="nm" id="hp-fname"></span><button type="button" class="rm" id="hp-remove" title="Remove">&times;</button></div>' +
+        '<p class="hp-attach-tip">Take a screenshot (⊞ Win+Shift+S · Mac ⌘⇧4), then <b>paste it right into the box above</b> (Ctrl/Cmd+V) — or use Attach.</p>' +
+        '<div class="hp-thumb-wrap" id="hp-thumb-wrap">' +
+          '<img class="hp-thumb" id="hp-thumb" alt="screenshot preview">' +
+          '<button type="button" class="hp-thumb-x" id="hp-file-clear" title="Remove screenshot">&times;</button>' +
+        '</div>' +
         '<button class="hp-send" id="hp-send">Send to Josh</button>' +
         '<div class="hp-msg" id="hp-result"></div>' +
         '<p class="hp-note">Goes straight to Josh so he can make the edit.</p>' +
@@ -141,121 +207,32 @@
     fab.addEventListener('click', function(){ toggle(); });
     document.addEventListener('keydown', function(e){ if(e.key==='Escape') toggle(false); });
 
-    // Attach via file picker
-    document.getElementById('hp-attach-btn').addEventListener('click', function(){ document.getElementById('hp-file').click(); });
-    document.getElementById('hp-capture-btn').addEventListener('click', captureScreen);
-    document.getElementById('hp-file').addEventListener('change', function(e){
-      var f = e.target.files && e.target.files[0]; if (f) setShot(f, f.name);
+    document.getElementById('hp-send').addEventListener('click', submit);
+
+    // Screenshot: pick a file…
+    var fileInput = document.getElementById('hp-file');
+    fileInput.addEventListener('change', function () {
+      var f = fileInput.files && fileInput.files[0];
+      if (f) setAttachment(f); else clearAttachment();
     });
-    // Paste image from clipboard
-    panel.addEventListener('paste', function(e){
+    document.getElementById('hp-file-clear').addEventListener('click', clearAttachment);
+
+    // …or paste a screenshot straight into the message box (Ctrl/Cmd+V).
+    var ta = document.getElementById('hp-text');
+    ta.addEventListener('paste', function (e) {
       var items = (e.clipboardData && e.clipboardData.items) || [];
-      for (var i=0;i<items.length;i++){
+      for (var i = 0; i < items.length; i++) {
         if (items[i].type && items[i].type.indexOf('image') === 0) {
           var blob = items[i].getAsFile();
-          if (blob) { setShot(blob, 'pasted-screenshot.png'); e.preventDefault(); break; }
+          if (blob) {
+            e.preventDefault(); // keep the raw image data out of the textarea
+            var named = blob;
+            try { named = new File([blob], 'pasted-screenshot.png', { type: blob.type || 'image/png' }); } catch (err) {}
+            setAttachment(named);
+          }
+          return;
         }
       }
-    });
-    document.getElementById('hp-remove').addEventListener('click', clearShot);
-    document.getElementById('hp-send').addEventListener('click', submit);
-  }
-
-  function setShot(blob, name) {
-    if (blob.size > 10 * 1024 * 1024) {
-      var res = document.getElementById('hp-result');
-      res.className = 'hp-msg err'; res.textContent = 'That image is over 10 MB — try a smaller one.';
-      return;
-    }
-    if (pendingShot && pendingShot.previewUrl) URL.revokeObjectURL(pendingShot.previewUrl);
-    var purl = URL.createObjectURL(blob);
-    pendingShot = { blob: blob, name: name || 'screenshot.png', previewUrl: purl };
-    document.getElementById('hp-thumb').src = purl;
-    document.getElementById('hp-fname').textContent = pendingShot.name;
-    document.getElementById('hp-preview').classList.add('show');
-  }
-  function clearShot() {
-    if (pendingShot && pendingShot.previewUrl) URL.revokeObjectURL(pendingShot.previewUrl);
-    pendingShot = null;
-    document.getElementById('hp-file').value = '';
-    document.getElementById('hp-preview').classList.remove('show');
-  }
-
-  // Lazy-load html2canvas (only when the capture button is first used)
-  function loadH2C() {
-    return new Promise(function (resolve, reject) {
-      if (window.html2canvas) return resolve(window.html2canvas);
-      var s = document.createElement('script');
-      s.src = 'https://cdnjs.cloudflare.com/ajax/libs/html2canvas/1.4.1/html2canvas.min.js';
-      s.onload = function () { resolve(window.html2canvas); };
-      s.onerror = function () { reject(new Error('html2canvas load failed')); };
-      document.head.appendChild(s);
-    });
-  }
-
-  // Snapshot the current page (minus the Help UI) and attach it like any screenshot
-  function captureScreen() {
-    var btn = document.getElementById('hp-capture-btn');
-    var res = document.getElementById('hp-result');
-    res.className = 'hp-msg';
-    var orig = btn.textContent;
-    btn.disabled = true; btn.textContent = 'Capturing…';
-    var panel = document.getElementById('jg-help-panel'), fab = document.getElementById('jg-help-fab');
-
-    loadH2C().then(function (h2c) {
-      // Hide the Help UI so it isn't in the shot
-      if (panel) panel.style.visibility = 'hidden';
-      if (fab) fab.style.visibility = 'hidden';
-      return new Promise(function (resolve) {
-        setTimeout(function () {
-          h2c(document.body, {
-            useCORS: true, logging: false, backgroundColor: '#ffffff',
-            scale: Math.min(window.devicePixelRatio || 1, 2),
-            windowWidth: document.documentElement.clientWidth,
-            windowHeight: document.documentElement.clientHeight,
-            x: window.scrollX, y: window.scrollY,
-            width: document.documentElement.clientWidth, height: document.documentElement.clientHeight,
-            ignoreElements: function (el) { return el.id === 'jg-help-panel' || el.id === 'jg-help-fab' || el.id === 'jg-help-css'; }
-          }).then(function (canvas) {
-            if (panel) panel.style.visibility = '';
-            if (fab) fab.style.visibility = '';
-            canvas.toBlob(function (blob) { resolve(blob); }, 'image/png', 0.92);
-          }).catch(function () {
-            if (panel) panel.style.visibility = '';
-            if (fab) fab.style.visibility = '';
-            resolve(null);
-          });
-        }, 150);
-      });
-    }).then(function (blob) {
-      btn.disabled = false; btn.textContent = orig;
-      if (blob) {
-        setShot(blob, 'screen-capture.png');
-        res.className = 'hp-msg ok'; res.textContent = 'Screen captured — it attaches when you send.';
-        setTimeout(function () { res.className = 'hp-msg'; }, 4000);
-      } else {
-        res.className = 'hp-msg err'; res.textContent = 'Couldn\'t capture automatically — try Attach or paste instead.';
-      }
-    }).catch(function () {
-      if (panel) panel.style.visibility = '';
-      if (fab) fab.style.visibility = '';
-      btn.disabled = false; btn.textContent = orig;
-      res.className = 'hp-msg err'; res.textContent = 'Screen capture unavailable here — use Attach or paste.';
-    });
-  }
-
-  // Upload screenshot to Supabase Storage → returns public URL
-  function uploadShot(blob, name) {
-    var ext = (name.split('.').pop() || (blob.type.split('/')[1]) || 'png').toLowerCase().replace('jpeg','jpg');
-    var fname = 'fb-' + Date.now() + '-' + Math.random().toString(36).slice(2, 8) + '.' + ext;
-    var putUrl = CFG.sbUrl + '/storage/v1/object/' + CFG.bucket + '/' + fname;
-    return fetch(putUrl, {
-      method: 'POST',
-      headers: { apikey: CFG.sbKey, Authorization: 'Bearer ' + CFG.sbKey, 'Content-Type': blob.type || 'application/octet-stream', 'x-upsert': 'true' },
-      body: blob
-    }).then(function(r){
-      if (!r.ok) throw new Error('upload ' + r.status);
-      return CFG.sbUrl + '/storage/v1/object/public/' + CFG.bucket + '/' + fname;
     });
   }
 
@@ -266,48 +243,89 @@
     var res = document.getElementById('hp-result');
     var msg = (ta.value || '').trim();
     res.className = 'hp-msg';
-    if (msg.length < 4) { res.className = 'hp-msg err'; res.textContent = 'Please add a little more detail first.'; return; }
+    if (msg.length < 4) {
+      res.className = 'hp-msg err';
+      res.textContent = 'Please add a little more detail first.';
+      return;
+    }
     btn.disabled = true; btn.textContent = 'Sending…';
 
-    var gotShot = pendingShot;
-    var step = gotShot
-      ? uploadShot(gotShot.blob, gotShot.name).catch(function(){ return null; })
-      : Promise.resolve(null);
+    // If a screenshot is attached (pasted or picked), upload it first, then send with its URL.
+    var file = _attachment;
+    if (file) {
+      btn.textContent = 'Uploading screenshot…';
+      uploadScreenshot(file)
+        .then(function (url) { send(url); })
+        .catch(function (e) { console.warn('[help] screenshot upload failed:', e); send(''); });
+    } else {
+      send('');
+    }
 
-    step.then(function(shotUrl) {
-      var fullMsg = msg + (shotUrl ? ('\n\n📎 Screenshot: ' + shotUrl) : '');
+    function send(screenshotUrl) {
+      btn.textContent = 'Sending…';
       var payload = {
-        token: CFG.token, page: pageName(), pageTitle: document.title || '',
-        url: window.location.href, user: userLabel(), message: fullMsg,
-        screenshotUrl: shotUrl || '', userAgent: navigator.userAgent, submittedAt: new Date().toISOString()
+        token: CFG.token,
+        page: pageName(),
+        pageTitle: document.title || '',
+        url: window.location.href,
+        user: userLabel(),
+        message: msg,
+        screenshotUrl: screenshotUrl || '',
+        userAgent: navigator.userAgent,
+        submittedAt: new Date().toISOString()
       };
+
       var hookSet = CFG.feedbackHook && CFG.feedbackHook.indexOf('__FEEDBACK_HOOK__') === -1;
       var emailSet = CFG.fallbackEmail && CFG.fallbackEmail.indexOf('__CONTACT_EMAIL__') === -1;
 
-      function done(shotFailed) {
+      function clearAttach() { clearAttachment(); }
+      function ok() {
         res.className = 'hp-msg ok';
-        res.textContent = 'Sent — thanks. Josh will take a look.' + (shotFailed ? ' (Note: the screenshot didn\'t upload, but your message went through.)' : '');
-        ta.value = ''; clearShot(); btn.disabled = false; btn.textContent = 'Send to Josh';
-        setTimeout(function(){ res.className='hp-msg'; }, 7000);
+        res.textContent = screenshotUrl
+          ? 'Sent with screenshot — thanks. Josh will take a look.'
+          : 'Sent — thanks. Josh will take a look.';
+        ta.value = ''; clearAttach();
+        btn.disabled = false; btn.textContent = 'Send to Josh';
+        setTimeout(function(){ res.className='hp-msg'; }, 6000);
       }
       function fallbackMailto() {
-        if (!emailSet) { res.className = 'hp-msg err'; res.textContent = 'Could not send right now. Please try again shortly.'; btn.disabled = false; btn.textContent = 'Send to Josh'; return; }
+        if (!emailSet) {
+          res.className = 'hp-msg err';
+          res.textContent = screenshotUrl
+            ? 'Message couldn’t send, but your screenshot uploaded. Please try again.'
+            : 'Could not send right now. Please try again shortly.';
+          btn.disabled = false; btn.textContent = 'Send to Josh';
+          return;
+        }
         var subject = 'Platform feedback: ' + payload.page;
-        var body = fullMsg + '\n\n— — —\nPage: ' + payload.pageTitle + ' (' + payload.page + ')\nURL: ' + payload.url + '\nFrom: ' + (payload.user || 'unknown') + '\nAt: ' + payload.submittedAt;
-        window.location.href = 'mailto:' + CFG.fallbackEmail + '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
-        res.className = 'hp-msg ok'; res.textContent = 'Opening your email to send it…'; btn.disabled = false; btn.textContent = 'Send to Josh';
+        var body = payload.message + '\n\n— — —\nPage: ' + payload.pageTitle + ' (' + payload.page + ')\n' +
+                   'URL: ' + payload.url + '\nFrom: ' + (payload.user || 'unknown') +
+                   (payload.screenshotUrl ? '\nScreenshot: ' + payload.screenshotUrl : '') +
+                   '\nAt: ' + payload.submittedAt;
+        window.location.href = 'mailto:' + CFG.fallbackEmail +
+          '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+        res.className = 'hp-msg ok';
+        res.textContent = 'Opening your email to send it…';
+        btn.disabled = false; btn.textContent = 'Send to Josh';
       }
 
-      var shotFailed = gotShot && !shotUrl;
       if (!hookSet) { fallbackMailto(); return; }
-      fetch(CFG.feedbackHook, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(payload) })
-        .then(function(r){ if (r.ok) done(shotFailed); else fallbackMailto(); })
-        .catch(function(){ fallbackMailto(); });
-    });
+
+      fetch(CFG.feedbackHook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function(r){
+        if (r.ok) ok(); else fallbackMailto();
+      }).catch(function(){ fallbackMailto(); });
+    }
   }
 
   // ─────────── INIT ───────────
   function init(){ build(); }
-  if (document.readyState === 'loading') { document.addEventListener('DOMContentLoaded', init); } else { init(); }
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else { init(); }
+
   window.JGHelp = { open: function(){ var f=document.getElementById('jg-help-fab'); if(f) f.click(); } };
 })();
