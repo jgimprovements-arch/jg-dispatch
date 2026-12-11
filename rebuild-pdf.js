@@ -485,8 +485,10 @@ function generateWorkOrderPdf(wo) {
   function drawHeader() {
     doc.setFillColor(...NAVY);
     doc.rect(0, 0, pageW, 16, 'F');
+    let _tx = margin;
+    try { doc.addImage(JG_LOGO_IMG, 'JPEG', margin, 2, 16.5, 12); _tx = margin + 20; } catch(e) {}
     doc.setFontSize(9); doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold');
-    doc.text('JG RESTORATION', margin, 10);
+    doc.text('JG RESTORATION', _tx, 10);
     doc.setFont('helvetica', 'normal'); doc.setFontSize(8);
     doc.text(`${p?.albi_job_number || ''} · WO ${wo.wo_number || ''}`, pageW - margin, 10, { align: 'right' });
     return 22;
@@ -558,7 +560,7 @@ function generateWorkOrderPdf(wo) {
   y += 11;
 
   doc.setTextColor(...TEXT); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
-  const scopeText = wo.scope_of_work || '(No scope set)';
+  const scopeText = wo.scope_text || wo.scope_of_work || '(No scope set)';
   // Word-wrap each line
   const lines = scopeText.split('\n');
   const lineHeight = 4.6;
@@ -594,8 +596,6 @@ function generateWorkOrderPdf(wo) {
   const terms = [
     'Payment issued via Purchase Order upon completion and verification of work.',
     'Submit invoice with photo documentation of completed work. PO is required on every invoice.',
-    'Payment due net 15 from invoice receipt with all required documentation.',
-    'Lien waiver required upon final payment.',
   ];
   doc.setTextColor(...TEXT); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
   for (const t of terms) {
@@ -607,6 +607,39 @@ function generateWorkOrderPdf(wo) {
     }
     y += 1;
   }
+
+  // Terms & Conditions — what the contractor agrees to upon signing
+  if (y > pageH - 50) { doc.addPage(); y = drawHeader(); }
+  doc.setFillColor(...NAVY);
+  doc.rect(margin, y, pageW - margin * 2, 7, 'F');
+  doc.setTextColor(255, 255, 255); doc.setFont('helvetica', 'bold'); doc.setFontSize(10);
+  doc.text('TERMS & CONDITIONS', margin + 3, y + 5);
+  y += 11;
+  doc.setTextColor(...TEXT); doc.setFont('helvetica', 'normal'); doc.setFontSize(9);
+  const _tcIntro = 'By signing below, Contractor agrees to perform the Scope of Work above for the stated amount, under the following terms:';
+  for (const w of doc.splitTextToSize(_tcIntro, pageW - margin * 2)) {
+    if (y > pageH - 16) { doc.addPage(); y = drawHeader(); }
+    doc.text(w, margin, y); y += lineHeight;
+  }
+  y += 1.5;
+  const tc = [
+    'Standards: All work shall be performed in a professional, workmanlike manner and in compliance with applicable building codes and industry standards. Materials and equipment shall meet the quality specified in this Work Order.',
+    'Independent Contractor & Insurance: Contractor is an independent contractor, not an employee of JG Restoration, and shall maintain general liability and any legally required workers’ compensation insurance and licenses, and provide a certificate of insurance on request.',
+    'Changes: Any change to the scope, schedule, or price must be authorized in a written change order approved by both parties before the additional work proceeds. Verbal changes are not binding.',
+    'Warranty: Contractor warrants its workmanship for twelve (12) months from completion and shall promptly correct defective work at no additional cost to JG Restoration or the customer.',
+    'Safety & Compliance: Contractor shall follow all OSHA, site-specific, and legal safety and regulatory requirements and is responsible for its own crew, tools, and conduct on site.',
+    'Documentation & Payment: Contractor shall provide photo documentation of completed work and all documents required for payment (invoice and PO) as described in the Payment Terms above.',
+  ];
+  let _tcN = 1;
+  for (const t of tc) {
+    const wrapped = doc.splitTextToSize(_tcN + '. ' + t, pageW - margin * 2);
+    for (const w of wrapped) {
+      if (y > pageH - 16) { doc.addPage(); y = drawHeader(); }
+      doc.text(w, margin, y); y += lineHeight;
+    }
+    y += 1.5; _tcN++;
+  }
+  y += 2;
 
   // Signature block
   if (y > pageH - 35) { doc.addPage(); y = drawHeader(); }
