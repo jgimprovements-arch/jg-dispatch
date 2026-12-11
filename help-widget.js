@@ -30,6 +30,30 @@
     token: 'jg-platform-feedback'
   };
 
+  // ─────────── SCREENSHOT UPLOAD (public anon config, same as the app) ───────────
+  var SB_URL = 'https://nuykvchgecpiuikoerze.supabase.co';
+  var SB_ANON = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s';
+  var _sbPromise = null;
+  function getSB() {
+    if (_sbPromise) return _sbPromise;
+    _sbPromise = import('https://esm.sh/@supabase/supabase-js@2')
+      .then(function (m) { return m.createClient(SB_URL, SB_ANON); });
+    return _sbPromise;
+  }
+  // Uploads the attached image to the shared documents bucket and returns a public URL.
+  function uploadScreenshot(file) {
+    return getSB().then(function (sb) {
+      var safe = (file.name || 'screenshot.png').replace(/[^a-zA-Z0-9._-]/g, '_').slice(0, 60);
+      var path = 'feedback/' + Date.now() + '-' + safe;
+      return sb.storage.from('rebuild-documents')
+        .upload(path, file, { contentType: file.type || 'image/png', upsert: false })
+        .then(function (up) {
+          if (up.error) throw up.error;
+          return sb.storage.from('rebuild-documents').getPublicUrl(path).data.publicUrl;
+        });
+    });
+  }
+
   // ─────────── CURRENT USER (same source as sidebar.js) ───────────
   function getUser() {
     try {
@@ -82,6 +106,17 @@
 #jg-help-panel textarea{width:100%;box-sizing:border-box;border:1px solid #d7dce6;border-radius:10px;
   padding:10px 12px;font:inherit;font-size:14px;resize:vertical;min-height:92px;color:#1a2230;}
 #jg-help-panel textarea:focus{outline:none;border-color:#e85d04;box-shadow:0 0 0 3px rgba(232,93,4,.12);}
+#jg-help-panel .hp-attach-row{display:flex;align-items:center;gap:8px;margin-top:10px;flex-wrap:wrap;}
+#jg-help-panel .hp-attach-btn{display:inline-flex;align-items:center;gap:6px;background:#f6f8fb;border:1px solid #d7dce6;
+  border-radius:9px;padding:8px 12px;font-size:13px;font-weight:600;color:#0d2d5e;cursor:pointer;}
+#jg-help-panel .hp-attach-btn:hover{background:#eef3fb;}
+#jg-help-panel .hp-attach-name{font-size:12px;color:#5a6679;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:150px;}
+#jg-help-panel .hp-attach-tip{font-size:11px;color:#8b94a5;margin:6px 0 0;}
+#jg-help-panel .hp-thumb-wrap{position:relative;margin-top:8px;display:none;}
+#jg-help-panel .hp-thumb{max-width:100%;max-height:120px;border-radius:9px;border:1px solid #e4e8ef;display:block;}
+#jg-help-panel .hp-thumb-x{position:absolute;top:-8px;right:-8px;width:22px;height:22px;border-radius:50%;
+  background:#0d2d5e;color:#fff;border:2px solid #fff;cursor:pointer;font-size:14px;line-height:1;
+  display:flex;align-items:center;justify-content:center;padding:0;}
 #jg-help-panel .hp-send{margin-top:10px;width:100%;background:#e85d04;color:#fff;border:none;border-radius:10px;
   padding:11px;font:inherit;font-weight:700;font-size:14px;cursor:pointer;transition:background .15s;}
 #jg-help-panel .hp-send:hover{background:#cf5103;}
@@ -121,6 +156,16 @@
         '<p class="hp-lbl">Report an issue / request a change</p>' +
         '<div class="hp-ctx">About this page: <b id="hp-page"></b></div>' +
         '<textarea id="hp-text" placeholder="What\'s wrong, or what would you like changed? Be specific — e.g. ‘the margin tile shows the wrong number on split trades.’"></textarea>' +
+        '<div class="hp-attach-row">' +
+          '<label class="hp-attach-btn" for="hp-file">📎 Attach a screenshot</label>' +
+          '<input type="file" id="hp-file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;">' +
+          '<span class="hp-attach-name" id="hp-file-name"></span>' +
+        '</div>' +
+        '<p class="hp-attach-tip">Take a screenshot first (Windows: ⊞ Win+Shift+S · Mac: ⌘⇧4), then attach it here.</p>' +
+        '<div class="hp-thumb-wrap" id="hp-thumb-wrap">' +
+          '<img class="hp-thumb" id="hp-thumb" alt="screenshot preview">' +
+          '<button type="button" class="hp-thumb-x" id="hp-file-clear" title="Remove screenshot">&times;</button>' +
+        '</div>' +
         '<button class="hp-send" id="hp-send">Send to Josh</button>' +
         '<div class="hp-msg" id="hp-result"></div>' +
         '<p class="hp-note">Goes straight to Josh so he can make the edit.</p>' +
@@ -140,6 +185,29 @@
     document.addEventListener('keydown', function(e){ if(e.key==='Escape') toggle(false); });
 
     document.getElementById('hp-send').addEventListener('click', submit);
+
+    // Screenshot attach: preview + clear
+    var fileInput = document.getElementById('hp-file');
+    fileInput.addEventListener('change', function () {
+      var f = fileInput.files && fileInput.files[0];
+      var nameEl = document.getElementById('hp-file-name');
+      var wrap = document.getElementById('hp-thumb-wrap');
+      var thumb = document.getElementById('hp-thumb');
+      if (f) {
+        nameEl.textContent = f.name;
+        var rd = new FileReader();
+        rd.onload = function (e) { thumb.src = e.target.result; wrap.style.display = 'inline-block'; };
+        rd.readAsDataURL(f);
+      } else {
+        nameEl.textContent = ''; wrap.style.display = 'none'; thumb.src = '';
+      }
+    });
+    document.getElementById('hp-file-clear').addEventListener('click', function () {
+      fileInput.value = '';
+      document.getElementById('hp-file-name').textContent = '';
+      document.getElementById('hp-thumb-wrap').style.display = 'none';
+      document.getElementById('hp-thumb').src = '';
+    });
   }
 
   // ─────────── SUBMIT ───────────
@@ -156,53 +224,80 @@
     }
     btn.disabled = true; btn.textContent = 'Sending…';
 
-    var payload = {
-      token: CFG.token,
-      page: pageName(),
-      pageTitle: document.title || '',
-      url: window.location.href,
-      user: userLabel(),
-      message: msg,
-      userAgent: navigator.userAgent,
-      submittedAt: new Date().toISOString()
-    };
-
-    var hookSet = CFG.feedbackHook && CFG.feedbackHook.indexOf('__FEEDBACK_HOOK__') === -1;
-    var emailSet = CFG.fallbackEmail && CFG.fallbackEmail.indexOf('__CONTACT_EMAIL__') === -1;
-
-    function ok() {
-      res.className = 'hp-msg ok';
-      res.textContent = 'Sent — thanks. Josh will take a look.';
-      ta.value = '';
-      btn.disabled = false; btn.textContent = 'Send to Josh';
-      setTimeout(function(){ res.className='hp-msg'; }, 6000);
+    // If a screenshot is attached, upload it first, then send the feedback with its URL.
+    var file = document.getElementById('hp-file').files[0];
+    if (file) {
+      btn.textContent = 'Uploading screenshot…';
+      uploadScreenshot(file)
+        .then(function (url) { send(url); })
+        .catch(function (e) { console.warn('[help] screenshot upload failed:', e); send(''); });
+    } else {
+      send('');
     }
-    function fallbackMailto() {
-      if (!emailSet) {
-        res.className = 'hp-msg err';
-        res.textContent = 'Could not send right now. Please try again shortly.';
-        btn.disabled = false; btn.textContent = 'Send to Josh';
-        return;
+
+    function send(screenshotUrl) {
+      btn.textContent = 'Sending…';
+      var payload = {
+        token: CFG.token,
+        page: pageName(),
+        pageTitle: document.title || '',
+        url: window.location.href,
+        user: userLabel(),
+        message: msg,
+        screenshotUrl: screenshotUrl || '',
+        userAgent: navigator.userAgent,
+        submittedAt: new Date().toISOString()
+      };
+
+      var hookSet = CFG.feedbackHook && CFG.feedbackHook.indexOf('__FEEDBACK_HOOK__') === -1;
+      var emailSet = CFG.fallbackEmail && CFG.fallbackEmail.indexOf('__CONTACT_EMAIL__') === -1;
+
+      function clearAttach() {
+        var fi = document.getElementById('hp-file'); if (fi) fi.value = '';
+        var nm = document.getElementById('hp-file-name'); if (nm) nm.textContent = '';
+        var wr = document.getElementById('hp-thumb-wrap'); if (wr) wr.style.display = 'none';
+        var th = document.getElementById('hp-thumb'); if (th) th.src = '';
       }
-      var subject = 'Platform feedback: ' + payload.page;
-      var body = payload.message + '\n\n— — —\nPage: ' + payload.pageTitle + ' (' + payload.page + ')\n' +
-                 'URL: ' + payload.url + '\nFrom: ' + (payload.user || 'unknown') + '\nAt: ' + payload.submittedAt;
-      window.location.href = 'mailto:' + CFG.fallbackEmail +
-        '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
-      res.className = 'hp-msg ok';
-      res.textContent = 'Opening your email to send it…';
-      btn.disabled = false; btn.textContent = 'Send to Josh';
+      function ok() {
+        res.className = 'hp-msg ok';
+        res.textContent = screenshotUrl
+          ? 'Sent with screenshot — thanks. Josh will take a look.'
+          : 'Sent — thanks. Josh will take a look.';
+        ta.value = ''; clearAttach();
+        btn.disabled = false; btn.textContent = 'Send to Josh';
+        setTimeout(function(){ res.className='hp-msg'; }, 6000);
+      }
+      function fallbackMailto() {
+        if (!emailSet) {
+          res.className = 'hp-msg err';
+          res.textContent = screenshotUrl
+            ? 'Message couldn’t send, but your screenshot uploaded. Please try again.'
+            : 'Could not send right now. Please try again shortly.';
+          btn.disabled = false; btn.textContent = 'Send to Josh';
+          return;
+        }
+        var subject = 'Platform feedback: ' + payload.page;
+        var body = payload.message + '\n\n— — —\nPage: ' + payload.pageTitle + ' (' + payload.page + ')\n' +
+                   'URL: ' + payload.url + '\nFrom: ' + (payload.user || 'unknown') +
+                   (payload.screenshotUrl ? '\nScreenshot: ' + payload.screenshotUrl : '') +
+                   '\nAt: ' + payload.submittedAt;
+        window.location.href = 'mailto:' + CFG.fallbackEmail +
+          '?subject=' + encodeURIComponent(subject) + '&body=' + encodeURIComponent(body);
+        res.className = 'hp-msg ok';
+        res.textContent = 'Opening your email to send it…';
+        btn.disabled = false; btn.textContent = 'Send to Josh';
+      }
+
+      if (!hookSet) { fallbackMailto(); return; }
+
+      fetch(CFG.feedbackHook, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(payload)
+      }).then(function(r){
+        if (r.ok) ok(); else fallbackMailto();
+      }).catch(function(){ fallbackMailto(); });
     }
-
-    if (!hookSet) { fallbackMailto(); return; }
-
-    fetch(CFG.feedbackHook, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(payload)
-    }).then(function(r){
-      if (r.ok) ok(); else fallbackMailto();
-    }).catch(function(){ fallbackMailto(); });
   }
 
   // ─────────── INIT ───────────
