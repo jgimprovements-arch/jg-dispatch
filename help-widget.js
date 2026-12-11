@@ -311,13 +311,14 @@
 
       if (!hookSet) { fallbackMailto(); return; }
 
+      // no-cors + no JSON content-type header avoids the CORS preflight that
+      // Zapier catch hooks reject (same pattern as the app's other hooks). The
+      // response is opaque, so a resolved promise = delivered, reject = network fail.
       fetch(CFG.feedbackHook, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        mode: 'no-cors',
         body: JSON.stringify(payload)
-      }).then(function(r){
-        if (r.ok) ok(); else fallbackMailto();
-      }).catch(function(){ fallbackMailto(); });
+      }).then(function(){ ok(); }).catch(function(){ fallbackMailto(); });
     }
   }
 
