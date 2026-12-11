@@ -131,6 +131,29 @@
 `;
 
   // ─────────── BUILD ───────────
+  // ─────────── ATTACHMENT STATE (file-pick or paste) ───────────
+  var _attachment = null;
+  function setAttachment(file) {
+    if (!file) return;
+    _attachment = file;
+    var nameEl = document.getElementById('hp-file-name');
+    var wrap = document.getElementById('hp-thumb-wrap');
+    var thumb = document.getElementById('hp-thumb');
+    if (nameEl) nameEl.textContent = file.name || 'pasted image';
+    if (wrap && thumb) {
+      var rd = new FileReader();
+      rd.onload = function (e) { thumb.src = e.target.result; wrap.style.display = 'inline-block'; };
+      rd.readAsDataURL(file);
+    }
+  }
+  function clearAttachment() {
+    _attachment = null;
+    var fi = document.getElementById('hp-file'); if (fi) fi.value = '';
+    var nm = document.getElementById('hp-file-name'); if (nm) nm.textContent = '';
+    var wr = document.getElementById('hp-thumb-wrap'); if (wr) wr.style.display = 'none';
+    var th = document.getElementById('hp-thumb'); if (th) th.src = '';
+  }
+
   function build() {
     if (!document.getElementById('jg-help-css')) {
       var st = document.createElement('style');
@@ -157,11 +180,11 @@
         '<div class="hp-ctx">About this page: <b id="hp-page"></b></div>' +
         '<textarea id="hp-text" placeholder="What\'s wrong, or what would you like changed? Be specific — e.g. ‘the margin tile shows the wrong number on split trades.’"></textarea>' +
         '<div class="hp-attach-row">' +
-          '<label class="hp-attach-btn" for="hp-file">📎 Attach a screenshot</label>' +
+          '<label class="hp-attach-btn" for="hp-file">📎 Attach / paste a screenshot</label>' +
           '<input type="file" id="hp-file" accept="image/*" style="position:absolute;width:1px;height:1px;opacity:0;overflow:hidden;">' +
           '<span class="hp-attach-name" id="hp-file-name"></span>' +
         '</div>' +
-        '<p class="hp-attach-tip">Take a screenshot first (Windows: ⊞ Win+Shift+S · Mac: ⌘⇧4), then attach it here.</p>' +
+        '<p class="hp-attach-tip">Take a screenshot (⊞ Win+Shift+S · Mac ⌘⇧4), then <b>paste it right into the box above</b> (Ctrl/Cmd+V) — or use Attach.</p>' +
         '<div class="hp-thumb-wrap" id="hp-thumb-wrap">' +
           '<img class="hp-thumb" id="hp-thumb" alt="screenshot preview">' +
           '<button type="button" class="hp-thumb-x" id="hp-file-clear" title="Remove screenshot">&times;</button>' +
@@ -186,27 +209,30 @@
 
     document.getElementById('hp-send').addEventListener('click', submit);
 
-    // Screenshot attach: preview + clear
+    // Screenshot: pick a file…
     var fileInput = document.getElementById('hp-file');
     fileInput.addEventListener('change', function () {
       var f = fileInput.files && fileInput.files[0];
-      var nameEl = document.getElementById('hp-file-name');
-      var wrap = document.getElementById('hp-thumb-wrap');
-      var thumb = document.getElementById('hp-thumb');
-      if (f) {
-        nameEl.textContent = f.name;
-        var rd = new FileReader();
-        rd.onload = function (e) { thumb.src = e.target.result; wrap.style.display = 'inline-block'; };
-        rd.readAsDataURL(f);
-      } else {
-        nameEl.textContent = ''; wrap.style.display = 'none'; thumb.src = '';
-      }
+      if (f) setAttachment(f); else clearAttachment();
     });
-    document.getElementById('hp-file-clear').addEventListener('click', function () {
-      fileInput.value = '';
-      document.getElementById('hp-file-name').textContent = '';
-      document.getElementById('hp-thumb-wrap').style.display = 'none';
-      document.getElementById('hp-thumb').src = '';
+    document.getElementById('hp-file-clear').addEventListener('click', clearAttachment);
+
+    // …or paste a screenshot straight into the message box (Ctrl/Cmd+V).
+    var ta = document.getElementById('hp-text');
+    ta.addEventListener('paste', function (e) {
+      var items = (e.clipboardData && e.clipboardData.items) || [];
+      for (var i = 0; i < items.length; i++) {
+        if (items[i].type && items[i].type.indexOf('image') === 0) {
+          var blob = items[i].getAsFile();
+          if (blob) {
+            e.preventDefault(); // keep the raw image data out of the textarea
+            var named = blob;
+            try { named = new File([blob], 'pasted-screenshot.png', { type: blob.type || 'image/png' }); } catch (err) {}
+            setAttachment(named);
+          }
+          return;
+        }
+      }
     });
   }
 
@@ -224,8 +250,8 @@
     }
     btn.disabled = true; btn.textContent = 'Sending…';
 
-    // If a screenshot is attached, upload it first, then send the feedback with its URL.
-    var file = document.getElementById('hp-file').files[0];
+    // If a screenshot is attached (pasted or picked), upload it first, then send with its URL.
+    var file = _attachment;
     if (file) {
       btn.textContent = 'Uploading screenshot…';
       uploadScreenshot(file)
@@ -252,12 +278,7 @@
       var hookSet = CFG.feedbackHook && CFG.feedbackHook.indexOf('__FEEDBACK_HOOK__') === -1;
       var emailSet = CFG.fallbackEmail && CFG.fallbackEmail.indexOf('__CONTACT_EMAIL__') === -1;
 
-      function clearAttach() {
-        var fi = document.getElementById('hp-file'); if (fi) fi.value = '';
-        var nm = document.getElementById('hp-file-name'); if (nm) nm.textContent = '';
-        var wr = document.getElementById('hp-thumb-wrap'); if (wr) wr.style.display = 'none';
-        var th = document.getElementById('hp-thumb'); if (th) th.src = '';
-      }
+      function clearAttach() { clearAttachment(); }
       function ok() {
         res.className = 'hp-msg ok';
         res.textContent = screenshotUrl
