@@ -10455,7 +10455,7 @@ function renderWorkOrdersTab() {
         </div>
         <div class="wo-sub-status">
           <span class="wo-status-pill" style="background:${sm.bg};color:${sm.color};">${sm.label}${wo.signed_at ? ' · ' + new Date(wo.signed_at).toLocaleDateString() : ''}</span>
-          ${(!isSigned && wo.last_send_status) ? `<div style="font-size:10px;margin-top:3px;font-weight:700;color:${wo.last_send_status==='sent'?'var(--green)':'var(--red)'};"${wo.last_send_error?` title="${esc(wo.last_send_error)}"`:''}>${wo.last_send_status==='sent'?('✓ Emailed'+(wo.last_send_at?' '+new Date(wo.last_send_at).toLocaleDateString():'')):'⚠ Email failed'}</div>` : ''}
+          ${(!isSigned && wo.last_send_status) ? `<div style="font-size:10px;margin-top:3px;font-weight:700;color:${wo.last_send_status==='sent'?'var(--green)':'var(--red)'};"${wo.last_send_error?` title="${esc(wo.last_send_error)}"`:''}>${wo.last_send_status==='sent'?('✓ '+(wo.sent_via==='sms'?'Texted':wo.sent_via==='both'?'Sent (email + text)':'Emailed')+(wo.last_send_at?' '+new Date(wo.last_send_at).toLocaleDateString():'')):'⚠ Send failed'}</div>` : ''}
         </div>
         <div class="wo-sub-actions">
           ${selCb}
@@ -10974,7 +10974,7 @@ function openWoEditModal(woId) {
     <div style="display:flex;justify-content:space-between;gap:6px;margin-top:14px;flex-wrap:wrap;">
       <div style="display:flex;gap:6px;flex-wrap:wrap;">
         ${wo.status !== 'cancelled' && wo.status !== 'superseded' ? `<button class="btn ghost-red" data-wo-modal-act="cancel">✕ Cancel ${wo.status === 'draft' ? 'Draft' : wo.status === 'sent' ? 'and Recall' : 'Work Order'}</button>` : ''}
-        ${wo.status === 'sent' ? `<button class="btn ghost" data-wo-modal-act="resend">📧 Resend</button>` : ''}
+        ${wo.status === 'sent' ? `<button class="btn ghost" data-wo-modal-act="resend">🔁 Resend</button>` : ''}
         ${wo.status === 'signed' ? `<button class="btn primary" data-wo-modal-act="convert-to-po">→ Convert to PO</button>` : ''}
         ${wo.status === 'converted_to_po' ? `<button class="btn ghost" data-wo-modal-act="resend-po">📧 Resend PO to Sub</button>` : ''}
         ${(wo.status === 'signed' || wo.status === 'converted_to_po' || wo.status === 'invoice_received') ? `<button class="btn ghost" data-wo-modal-act="send-breakdown" title="Email the line-item breakdown to the sub. No re-sign needed — captures current items, sends an FYI email.">📋 Send Breakdown</button>` : ''}
@@ -11556,11 +11556,13 @@ async function sendWorkOrderToSub(wo, woUrl, _ch = 'email') {
   }
 
   const anyOk = emailOk || smsOk;
-  await sb.from('rebuild_work_orders').update({
+  // Record which channel(s) actually went out so the card reflects the real send (not always "Emailed").
+  const chanOut = (emailOk && smsOk) ? 'both' : emailOk ? 'email' : smsOk ? 'sms' : null;
+  await sb.from('rebuild_work_orders').update(Object.assign({
     last_send_status: anyOk ? 'sent' : 'failed',
     last_send_at: new Date().toISOString(),
     last_send_error: anyOk ? null : String((sendErr && sendErr.message) || 'send failed').slice(0, 300),
-  }).eq('id', wo.id);
+  }, chanOut ? { sent_via: chanOut } : {})).eq('id', wo.id);
   return anyOk
     ? { ok: true, toEmail: emailOk ? toEmail : null, toPhone: smsOk ? toPhone : null }
     : { ok: false, error: (sendErr && sendErr.message) || 'send failed', toEmail };
