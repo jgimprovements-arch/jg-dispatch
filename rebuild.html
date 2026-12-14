@@ -11939,12 +11939,37 @@ function wireFinancialsTab() {
       if (!isVercel) fetchOpts.mode = 'no-cors';
 
       if (isVercel) {
-        // Direct call — we can read the response
-        const res = await fetch(url, fetchOpts);
-        if (!res.ok) {
-          let errBody;
-          try { errBody = await res.json(); } catch { errBody = { error: await res.text() }; }
-          throw new Error(`Refresh failed (${res.status}): ${errBody.error || 'Unknown error'}${errBody.hint ? ' · ' + errBody.hint : ''}`);
+        // Direct call — we can read the response. The QB proxy's customer
+        // lookup can flake transiently (QB API throttling, a just-rolled OAuth
+        // token, or a capped customer scan), surfacing as a one-off 404/5xx that
+        // works on the next click. Auto-retry a couple of times so those self-
+        // heal instead of making the user re-click. A genuine bad name or auth
+        // error isn't transient, so it still fails all attempts and surfaces.
+        const RETRYABLE = new Set([404, 408, 425, 429, 500, 502, 503, 504]);
+        const MAX_ATTEMPTS = 3;
+        let res, lastErr;
+        for (let attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
+          if (attempt > 1) btn.textContent = `⏳ Retrying (${attempt}/${MAX_ATTEMPTS})…`;
+          res = null;
+          try {
+            res = await fetch(url, fetchOpts);
+          } catch (netErr) {
+            lastErr = { error: netErr.message || 'Network error' }; // network/timeout — retryable
+          }
+          if (res && res.ok) break;
+          if (res) {
+            try { lastErr = await res.clone().json(); }
+            catch { try { lastErr = { error: await res.clone().text() }; } catch { lastErr = { error: 'Unknown error' }; } }
+          }
+          const status = res ? res.status : 0;
+          const retryable = !res || RETRYABLE.has(status);
+          if (!retryable || attempt === MAX_ATTEMPTS) {
+            const st = res ? status : 'network';
+            const emsg = (lastErr && (lastErr.error || lastErr.message)) || 'Unknown error';
+            const hint = (lastErr && lastErr.hint) ? ' · ' + lastErr.hint : '';
+            throw new Error(`Refresh failed (${st})${attempt > 1 ? ` after ${attempt} tries` : ''}: ${emsg}${hint}`);
+          }
+          await new Promise(r => setTimeout(r, 1500 * attempt)); // backoff: 1.5s, then 3s
         }
         const data = await res.json();
         const counts = data.counts || {};
