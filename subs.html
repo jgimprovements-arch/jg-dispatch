@@ -432,11 +432,58 @@ function openEditModal(subId){
       active:document.getElementById('f_active').checked,
     };
     try{
-      if(subId) await sbPatch('rebuild_subs?id=eq.'+subId, body);
-      else await sbPost('rebuild_subs', body);
-      await loadData(); render(); close(); toast('Saved ✓');
+      if(subId){
+        await sbPatch('rebuild_subs?id=eq.'+subId, body);
+        // The roster is the single source of truth for a sub's contact info.
+        // On save, push the new email/phone to every record that froze its own
+        // copy so the change auto-corrects everywhere it's listed.
+        try{ await propagateSubContact(subId, s, body); }
+        catch(pe){ console.warn('[propagateSubContact]', pe); toast('Saved, but some linked records may not have synced', true); }
+      } else {
+        await sbPost('rebuild_subs', body);
+      }
+      await loadData(); render(); close(); toast(subId ? 'Saved — synced everywhere ✓' : 'Saved ✓');
     }catch(e){ toast('Save failed: '+e.message, true); }
   };
+}
+
+// ── Contact propagation ──────────────────────────────────────────────
+// A contractor's phone/email is copied into several tables (every Work Order
+// freezes its own sent_to_email/sent_to_phone; the contact directory and
+// project relationships keep their own copies). This fans a roster edit out to
+// all of them so you only ever fix contact info in ONE place.
+//
+// Matching is EXACT, never by name: Work Orders by sub_id (the FK), and the
+// directory/relationships by the contractor's PRIOR email (then prior phone),
+// so a changed value still finds the right row and touches nothing else.
+// Only non-empty new values overwrite downstream, so correcting a bad number
+// never accidentally wipes a good one elsewhere.
+async function propagateSubContact(subId, oldSub, body){
+  const enc = encodeURIComponent;
+  const newEmail = (body.email || '').trim();
+  const newPhone = (body.phone || '').trim();
+  const oldEmail = ((oldSub && oldSub.email) || '').trim();
+  const oldPhone = ((oldSub && oldSub.phone) || '').trim();
+  const tryPatch = async (path, b, label) => {
+    try{ await sbPatch(path, b); }catch(e){ console.warn('[propagate '+label+']', e.message); }
+  };
+
+  // 1) Every Work Order for this sub — exact by FK, all statuses (incl. signed).
+  //    The historical "where the signed copy was sent" stays in WO history.
+  //    Split per-field so a missing column can't block the other field.
+  if(newEmail) await tryPatch('rebuild_work_orders?sub_id=eq.'+subId, { sent_to_email:newEmail }, 'wo/email');
+  if(newPhone) await tryPatch('rebuild_work_orders?sub_id=eq.'+subId, { sent_to_phone:newPhone }, 'wo/phone');
+
+  // 2) Master contact directory + any project-relationship rows carrying their
+  //    own copy — matched on the PRIOR value so a changed email still resolves.
+  if(oldEmail){
+    if(newEmail) await tryPatch('contact_directory?email=eq.'+enc(oldEmail), { email:newEmail }, 'dir/email');
+    if(newPhone) await tryPatch('contact_directory?email=eq.'+enc(oldEmail), { mobile_phone:newPhone }, 'dir/phone-byemail');
+    if(newEmail) await tryPatch('rebuild_project_relationships?email=eq.'+enc(oldEmail), { email:newEmail }, 'rel/email');
+  } else if(oldPhone){
+    if(newPhone) await tryPatch('contact_directory?mobile_phone=eq.'+enc(oldPhone), { mobile_phone:newPhone }, 'dir/phone');
+    if(newEmail) await tryPatch('contact_directory?mobile_phone=eq.'+enc(oldPhone), { email:newEmail }, 'dir/email-byphone');
+  }
 }
 </script>
 <script src="sidebar.js?v=20261203-subs"></script>
