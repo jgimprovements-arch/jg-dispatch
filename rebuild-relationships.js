@@ -702,6 +702,9 @@ function relCloseSheet() {
 async function relSave() {
   const name = $('#rel_f_name').value.trim();
   if (!name) { toast('Name is required'); return; }
+  // Snapshot the pre-edit contact so propagation can match downstream copies
+  // on the PRIOR email/phone even after we overwrite this row.
+  const oldRel = state.relEditingId ? (state.relationships || []).find(x => x.id === state.relEditingId) : null;
   const saveBtn = $('#rel_save');
   saveBtn.disabled = true;
   const orig = saveBtn.textContent;
@@ -726,6 +729,11 @@ async function relSave() {
     const { data, error } = await sb.from('rebuild_project_relationships').update(fields).eq('id', state.relEditingId).select();
     if (error) { toast('Save failed: ' + error.message); saveBtn.disabled = false; saveBtn.textContent = orig; return; }
     savedRow = data[0]; action = 'edited';
+    // Editing a contact here fans the new email/phone out everywhere it's
+    // listed — the master directory contact, the contractor roster, and every
+    // Work Order that froze a copy — so you can fix it from Relationships too.
+    try { await propagateContactFromRelationship(oldRel, savedRow); }
+    catch (e) { console.warn('[propagateContactFromRelationship]', e); toast('Saved, but some linked records may not have synced'); }
   } else {
     // DEDUPE: find or create a directory contact unless user already picked one
     let matchedExisting = false;
@@ -788,6 +796,56 @@ async function relSave() {
   renderTabContent();
   if (action !== 'created_from_existing') {
     toast(action === 'created' ? 'Relationship added' : 'Relationship updated');
+  }
+}
+
+// ── Contact propagation ──────────────────────────────────────────────
+// A contact's phone/email is copied into several tables. Editing it here fans
+// the change out so it auto-corrects everywhere it's listed. Matching is EXACT,
+// never by name: the master directory contact by its stable id; the contractor
+// roster + Work Orders by the contact's PRIOR email (then prior phone), plus a
+// direct sweep of any Work Order that froze the old email. Only non-empty new
+// values overwrite, so fixing a bad value never blanks a good one elsewhere.
+async function propagateContactFromRelationship(oldRel, savedRow) {
+  const newEmail = (savedRow && savedRow.email || '').trim();
+  const newPhone = (savedRow && savedRow.phone || '').trim();   // already E.164
+  const dirId    = savedRow && savedRow.directory_contact_id;
+  const oldEmail = (oldRel && oldRel.email || '').trim();
+  const oldPhone = (oldRel && oldRel.phone || '').trim();
+  const run = async (label, fn) => { try { await fn(); } catch (e) { console.warn('[propagate ' + label + ']', e.message || e); } };
+
+  // 1) Master directory contact — exact by stable id.
+  if (dirId && (newEmail || newPhone)) {
+    const d = {};
+    if (newEmail) d.email = newEmail;
+    if (newPhone) d.mobile_phone = newPhone;
+    await run('directory', () => sb.from('contact_directory').update(d).eq('id', dirId));
+  }
+
+  // 2) Contractor roster — match on the PRIOR email (case-insensitive), else
+  //    the prior phone — and capture the sub ids to fan into their Work Orders.
+  let subIds = [];
+  if (oldEmail) {
+    const { data } = await sb.from('rebuild_subs').select('id').ilike('email', oldEmail);
+    subIds = (data || []).map(s => s.id);
+  }
+  if (!subIds.length && oldPhone) {
+    const { data } = await sb.from('rebuild_subs').select('id').eq('phone', oldPhone);
+    subIds = (data || []).map(s => s.id);
+  }
+  if (subIds.length && (newEmail || newPhone)) {
+    const sPatch = {};
+    if (newEmail) sPatch.email = newEmail;
+    if (newPhone) sPatch.phone = newPhone;
+    await run('roster', () => sb.from('rebuild_subs').update(sPatch).in('id', subIds));
+    if (newEmail) await run('wo-by-sub/email', () => sb.from('rebuild_work_orders').update({ sent_to_email: newEmail }).in('sub_id', subIds));
+    if (newPhone) await run('wo-by-sub/phone', () => sb.from('rebuild_work_orders').update({ sent_to_phone: newPhone }).in('sub_id', subIds));
+  }
+
+  // 3) Direct sweep: any Work Order that froze the OLD email, even if its sub
+  //    link didn't resolve above — this is the one that bites on resend.
+  if (oldEmail && newEmail) {
+    await run('wo-by-value/email', () => sb.from('rebuild_work_orders').update({ sent_to_email: newEmail }).ilike('sent_to_email', oldEmail));
   }
 }
 
