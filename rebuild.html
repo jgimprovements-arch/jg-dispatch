@@ -10896,13 +10896,19 @@ function openWoEditModal(woId) {
     <div id="wo_email_warn" style="display:${(() => { const _e = wo.sent_to_email || assigneeEmail || ''; return (_e && !looksLikeEmail(_e)) ? 'block' : 'none'; })()};font-size:11px;color:var(--red);margin:-4px 0 4px;">⚠ This doesn't look like a valid email — it will likely bounce. Fix it or send by Text.</div>
     <label>${assigneeIsCarpenter ? 'Carpenter' : 'Sub'} Phone <span style="font-size:11px;font-weight:500;color:var(--muted);text-transform:none;">(for text)</span></label>
     <input type="tel" id="wo_phone" value="${esc(wo.sent_to_phone || assigneePhone || '')}" ${isReadOnly ? 'disabled' : ''} placeholder="(920) 555-1234">
-    ${(wo.status === 'draft' || wo.status === 'sent') ? `
-    <label style="margin-top:10px;">${wo.status === 'sent' ? 'Resend by' : 'Send by'}</label>
+    ${(wo.status === 'draft' || wo.status === 'sent') ? (() => {
+      const _emailValid = looksLikeEmail(wo.sent_to_email || assigneeEmail || '');
+      // Default: Text if the email is unusable, else the channel it last went out on, else Email.
+      const _defCh = !_emailValid ? 'sms' : (wo.status === 'sent' && wo.sent_via ? wo.sent_via : 'email');
+      const _cls = c => 'btn ch-btn' + (c === _defCh ? ' primary' : '');
+      return `
+    <label style="margin-top:10px;">${wo.status === 'sent' ? 'Resend by' : 'Send by'}${!_emailValid ? ' <span style="font-weight:500;color:var(--red);text-transform:none;font-size:11px;">(email invalid — defaulting to Text)</span>' : ''}</label>
     <div id="wo_channel" style="display:flex;gap:6px;">
-      <button type="button" class="btn primary ch-btn" data-ch="email" style="flex:1;">📧 Email</button>
-      <button type="button" class="btn ch-btn" data-ch="sms" style="flex:1;">💬 Text</button>
-      <button type="button" class="btn ch-btn" data-ch="both" style="flex:1;">Both</button>
-    </div>` : ''}
+      <button type="button" class="${_cls('email')}" data-ch="email" style="flex:1;">📧 Email</button>
+      <button type="button" class="${_cls('sms')}" data-ch="sms" style="flex:1;">💬 Text</button>
+      <button type="button" class="${_cls('both')}" data-ch="both" style="flex:1;">Both</button>
+    </div>`;
+    })() : ''}
     <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:10px;">
       <div>
         <label>Start Date</label>
@@ -11007,8 +11013,10 @@ function openWoEditModal(woId) {
   modal.querySelectorAll('[data-wo-modal-act]').forEach(btn => {
     btn.addEventListener('click', () => handleWoModalAction(btn.dataset.woModalAct, wo, woUrl));
   });
-  // Channel selector (email / text / both) for the Save & Send button
-  window._woSendChannel = 'email';
+  // Channel selector (email / text / both). Initialize from the pre-selected (primary) button,
+  // which the template defaults smartly (Text when the email is invalid).
+  const _primaryChBtn = modal.querySelector('#wo_channel .ch-btn.primary');
+  window._woSendChannel = _primaryChBtn ? _primaryChBtn.dataset.ch : 'email';
   modal.querySelectorAll('#wo_channel .ch-btn').forEach(b => {
     b.addEventListener('click', () => {
       window._woSendChannel = b.dataset.ch;
