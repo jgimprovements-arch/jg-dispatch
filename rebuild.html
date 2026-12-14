@@ -10893,6 +10893,7 @@ function openWoEditModal(woId) {
     <input type="number" step="0.01" id="wo_amount" value="${wo.total_amount || ''}" ${isReadOnly ? 'disabled' : ''} placeholder="0.00">
     <label>${assigneeIsCarpenter ? 'Carpenter' : 'Sub'} Email ${assigneeEmail ? '<span style="font-size:11px;font-weight:500;color:var(--muted);text-transform:none;">(from profile — override if needed)</span>' : '<span style="font-size:11px;font-weight:500;color:var(--red);text-transform:none;">(not on file — add to send)</span>'}</label>
     <input type="email" id="wo_email" value="${esc(wo.sent_to_email || assigneeEmail || '')}" ${isReadOnly ? 'disabled' : ''} placeholder="${assigneeIsCarpenter ? 'carpenter@jg-restoration.com' : 'sub@example.com'}">
+    <div id="wo_email_warn" style="display:${(() => { const _e = wo.sent_to_email || assigneeEmail || ''; return (_e && !looksLikeEmail(_e)) ? 'block' : 'none'; })()};font-size:11px;color:var(--red);margin:-4px 0 4px;">⚠ This doesn't look like a valid email — it will likely bounce. Fix it or send by Text.</div>
     <label>${assigneeIsCarpenter ? 'Carpenter' : 'Sub'} Phone <span style="font-size:11px;font-weight:500;color:var(--muted);text-transform:none;">(for text)</span></label>
     <input type="tel" id="wo_phone" value="${esc(wo.sent_to_phone || assigneePhone || '')}" ${isReadOnly ? 'disabled' : ''} placeholder="(920) 555-1234">
     ${(wo.status === 'draft' || wo.status === 'sent') ? `
@@ -11014,6 +11015,15 @@ function openWoEditModal(woId) {
       modal.querySelectorAll('#wo_channel .ch-btn').forEach(x => x.classList.toggle('primary', x === b));
     });
   });
+  // Live invalid-email warning as the user types
+  const _emIn = modal.querySelector('#wo_email');
+  const _emWarn = modal.querySelector('#wo_email_warn');
+  if (_emIn && _emWarn) {
+    _emIn.addEventListener('input', () => {
+      const v = _emIn.value.trim();
+      _emWarn.style.display = (v && !looksLikeEmail(v)) ? 'block' : 'none';
+    });
+  }
   // Wire selection-row clicks
   modal.querySelectorAll('[data-wo-modal-sel]').forEach(row => {
     row.addEventListener('click', () => {
@@ -11195,6 +11205,13 @@ async function handleWoModalAction(act, wo, woUrl) {
   }
   if (act === 'save-and-send' || act === 'resend') {
     const _ch = window._woSendChannel || 'email';
+    // Pre-send guard: warn before an email send to an address that will bounce.
+    if ((_ch === 'email' || _ch === 'both') && !looksLikeEmail(updates.sent_to_email)) {
+      const okToSend = confirm(`⚠ The sub email "${updates.sent_to_email || '(blank)'}" doesn't look like a valid address and will likely bounce.`
+        + (_ch === 'both' ? '\n\nThe text will still go out.' : '')
+        + `\n\nSend anyway?\n\nTip: fix the email above, or choose Text.`);
+      if (!okToSend) return;
+    }
     if (act === 'save-and-send') {
       updates.status = 'sent';
       updates.sent_at = new Date().toISOString();
@@ -11443,6 +11460,12 @@ async function sendBreakdownToSub(wo, woUrl) {
 
   toast(`Breakdown sent to ${sub?.company_name || toEmail}`);
   document.getElementById('modalWoEdit')?.classList.remove('on');
+}
+
+// Basic sanity check for an email address — catches values like "RDHconstructionllc.com"
+// (a bare domain, no @) that would silently bounce.
+function looksLikeEmail(e) {
+  return /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(String(e || '').trim());
 }
 
 async function sendWorkOrderToSub(wo, woUrl, _ch = 'email') {
