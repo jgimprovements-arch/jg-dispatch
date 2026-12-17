@@ -13897,6 +13897,18 @@ async function _dgSaveDay(empName, dateStr) {
       toast('Already counted as worked');
     }
   } else {
+    // Save-time guard: if the chosen reason is one you'd expect to be PAID but
+    // it will actually log UNPAID (e.g. PTO/Vacation with no PTO balance to draw
+    // from), warn before saving so these don't get created as silent unpaid PTO.
+    var _expectPaid = ['PTO','Vacation','Holiday','Personal Day','Bereavement','Jury Duty'];
+    if (_expectPaid.indexOf(status) !== -1 && typeof classifyAbsence === 'function') {
+      var _probe = classifyAbsence({ reason: status, hours: 8, paid: null }, emp);
+      var _willPay = _probe && (_probe.category === 'pto_paid' || _probe.category === 'regular_paid');
+      if (!_willPay) {
+        var _av = parseFloat((emp && emp.pto_hours_available) || 0);
+        if (!confirm('⚠ This will log as an UNPAID day.\n\n"'+status+'" won\'t draw paid hours for '+empName+' (PTO available: '+_av.toFixed(1)+'h).\n\nSave it as unpaid anyway?')) return;
+      }
+    }
     var payload = {
       employee_name: empName,
       date: dateStr,
