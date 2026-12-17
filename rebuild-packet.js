@@ -782,6 +782,7 @@ async function sendPacket(isResend) {
 
   toast(isResend ? 'Re-sending packet…' : 'Sending packet…');
 
+  let flippedToSent = false; // true once the RPC has moved the packet draft→sent
   try {
     let activePkt = pkt;
 
@@ -794,6 +795,7 @@ async function sendPacket(isResend) {
       });
       if (error) throw new Error('RPC send failed: ' + error.message);
       activePkt = Array.isArray(data) ? data[0] : data;
+      flippedToSent = true; // RPC moved status draft→sent; roll back if a later step fails
     }
 
     // Build sign URL from the linked rebuild_documents row's signature_token.
@@ -875,6 +877,23 @@ async function sendPacket(isResend) {
     renderDetail();
   } catch (err) {
     console.error('[packet] send failed:', err);
+    // The RPC flips the packet to 'sent' BEFORE the email goes out. If a later
+    // step (e.g. the mailer) fails, the packet would be stranded as 'sent' with
+    // no email delivered — and a plain re-Send then hits "expected draft". Roll
+    // the status back to draft so the user can simply send again.
+    if (flippedToSent) {
+      try {
+        await sb.from('rebuild_contract_packets').update({ status: 'draft' }).eq('id', pkt.id);
+        await loadPacket();
+        renderDetail();
+        toast('Send failed — packet reset to draft so you can retry: ' + err.message);
+        return;
+      } catch (rbErr) {
+        console.warn('[packet] rollback to draft failed:', rbErr);
+        toast('Send failed (packet may be stuck as "sent" — use Resend): ' + err.message);
+        return;
+      }
+    }
     toast('Send failed: ' + err.message);
   }
 }
