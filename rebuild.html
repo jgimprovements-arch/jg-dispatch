@@ -1748,34 +1748,54 @@ async function getMailerKey() {
 async function sendViaPlatformMailer(args) {
   const key = await getMailerKey();
   if (!key) throw new Error('Mailer API key not configured');
-  // Everyone with platform access sends from ONE authorized identity so the mailer
-  // accepts it (individual PMs aren't authorized senders). Replies still route to the
-  // person who actually sent it via reply_to, and their name shows in from_name.
-  const PLATFORM_SENDER = 'info@jg-restoration.com';
+  // Everyone with platform access sends from ONE preferred identity (info@) so a
+  // PM's personal address never needs to be an authorized sender — replies route
+  // back to the actual PM via reply_to. BUT info@ only works once it's in the
+  // mailer worker's AUTHORIZED_SENDERS list AND sendable in Workspace; until then
+  // the worker 403s "not in authorized senders". So we fall back to a known-good
+  // identity (josh@) when the preferred one is rejected for being unauthorized.
+  // Once info@ is authorized on the worker, the first candidate succeeds and the
+  // fallback is never reached — no code change needed to switch over.
   const requestedFrom = (args.from || state.pmEmail || '').toLowerCase();
-  const from = PLATFORM_SENDER;
-  const payload = {
-    from,
-    from_name: args.from_name || 'JG Restoration',
-    to: args.to,
-    subject: args.subject,
-    html: args.html,
-    text: args.text,
-    cc: args.cc,
-    bcc: args.bcc,
-    reply_to: args.reply_to || requestedFrom || from,
-    attachments: args.attachments || undefined,
+  const replyTo = args.reply_to || requestedFrom || 'info@jg-restoration.com';
+  const SENDER_CANDIDATES = ['info@jg-restoration.com', 'josh@jg-restoration.com'];
+
+  const attempt = async (from) => {
+    const payload = {
+      from,
+      from_name: args.from_name || 'JG Restoration',
+      to: args.to,
+      subject: args.subject,
+      html: args.html,
+      text: args.text,
+      cc: args.cc,
+      bcc: args.bcc,
+      reply_to: replyTo,
+      attachments: args.attachments || undefined,
+    };
+    const resp = await fetch(MAILER_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-Mailer-Key': key },
+      body: JSON.stringify(payload),
+    });
+    let data = {};
+    try { data = await resp.json(); } catch (e) { data = {}; }
+    return { resp, data };
   };
-  const resp = await fetch(MAILER_URL, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-Mailer-Key': key },
-    body: JSON.stringify(payload),
-  });
-  const data = await resp.json();
-  if (!resp.ok || !data.ok) {
-    throw new Error(data.error || `Mailer returned ${resp.status}`);
+
+  let lastErr = null;
+  for (let i = 0; i < SENDER_CANDIDATES.length; i++) {
+    const { resp, data } = await attempt(SENDER_CANDIDATES[i]);
+    if (resp.ok && data.ok) return data;
+    const errMsg = data.error || `Mailer returned ${resp.status}`;
+    lastErr = new Error(errMsg);
+    // Fall back to the next sender ONLY when the failure is the sender not being
+    // authorized. Any other error (bad recipient, mailer down) is real — surface
+    // it immediately instead of masking it behind a retry.
+    const senderRejected = resp.status === 403 || /authoriz(ed|ation)|sender/i.test(errMsg);
+    if (!senderRejected) throw lastErr;
   }
-  return data;
+  throw lastErr || new Error('Mailer send failed');
 }
 
 // Fetch a URL and return its content as base64 (for email attachments).
@@ -14028,7 +14048,7 @@ async function enforceOnboardingGate() {
 </script>
 <script src="rebuild-pdf.js?v=2026.05.24-r1"></script>
 <script src="rebuild-sov.js?v=2026.10.15-r9"></script>
-<script src="rebuild-packet.js?v=2026.11.30-portalonly-r1"></script>
+<script src="rebuild-packet.js?v=2026.12.17-sendfix-r1"></script>
 <script src="rebuild-co.js?v=2026.11.16-co-manualsign-r1"></script>
 <script src="rebuild-messages.js?v=2026.08.03-r1"></script>
 <script src="rebuild-documents.js?v=2026.07.16-r3"></script>
