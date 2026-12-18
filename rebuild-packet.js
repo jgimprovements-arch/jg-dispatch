@@ -150,7 +150,22 @@ async function _packetGateCheck() {
   if (!p) return { ok: false, reason: 'No active project loaded.' };
   if (!p.customer_email) return { ok: false, reason: 'No customer email on file. Add one before creating a packet.' };
   if (!state.sov) return { ok: false, reason: 'No Schedule of Values yet. Upload Xactimate to auto-create the SOV.' };
-  if (state.sov.status !== 'draft') return { ok: false, reason: `SOV is in status "${state.sov.status}". It must be in draft to bundle into a new packet.` };
+  if (state.sov.status !== 'draft') {
+    // Self-heal an orphaned SOV: if it's locked to 'sent_for_signature' but no
+    // active packet references it (the packet was voided/discarded), the void
+    // stranded it. Reset it to draft so the user can re-issue instead of getting
+    // stuck. Any OTHER non-draft status is a genuine block and still stops here.
+    const pkt0 = state.packet;
+    const hasActivePkt = pkt0 && ['draft', 'sent'].includes(pkt0.status);
+    if (state.sov.status === 'sent_for_signature' && !hasActivePkt) {
+      const { error: unlockErr } = await sb.from('rebuild_sov').update({ status: 'draft' }).eq('id', state.sov.id);
+      if (unlockErr) return { ok: false, reason: `SOV is locked (sent_for_signature) and auto-unlock failed: ${unlockErr.message}` };
+      state.sov.status = 'draft';
+      if (typeof loadSov === 'function') { try { await loadSov(); } catch (e) {} }
+    } else {
+      return { ok: false, reason: `SOV is in status "${state.sov.status}". It must be in draft to bundle into a new packet.` };
+    }
+  }
   if (!state.sov.confirmed_for_packet_at) return { ok: false, reason: 'SOV is not confirmed for packet. Review the draws in the SOV tab and click "Confirm SOV for Packet" before sending.' };
   const xactDoc = await _findXactDoc();
   if (!xactDoc) return { ok: false, reason: 'No Xactimate estimate uploaded. Upload it to the Documents tab first.' };
@@ -939,6 +954,14 @@ async function voidPacket() {
       p_caller_email: callerEmail,
     });
     if (error) throw new Error(error.message);
+    // The void RPC is meant to unlock the SOV (as the confirm message promises),
+    // but older versions leave it in 'sent_for_signature' — which then blocks
+    // re-issuing a new packet. Reset it from the client so the unlock actually
+    // holds. (The create-packet gate also self-heals this, as a backstop.)
+    if (state.sov && state.sov.id && state.sov.status && state.sov.status !== 'draft') {
+      const { error: sovErr } = await sb.from('rebuild_sov').update({ status: 'draft' }).eq('id', state.sov.id);
+      if (sovErr) console.warn('[void] SOV unlock failed:', sovErr.message);
+    }
     toast('✓ Packet voided');
     await loadPacket();
     await loadSov();
