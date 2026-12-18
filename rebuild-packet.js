@@ -798,6 +798,7 @@ async function sendPacket(isResend) {
   toast(isResend ? 'Re-sending packet…' : 'Sending packet…');
 
   let flippedToSent = false; // true once the RPC has moved the packet draft→sent
+  let emailSent = false;     // true once the mailer confirms the email went out
   try {
     let activePkt = pkt;
 
@@ -868,35 +869,43 @@ async function sendPacket(isResend) {
       text: `${isResend ? 'Reminder: your' : 'Your'} JG Restoration contract packet is ready for signature.\n\nReview and sign here: ${signUrl}\n\n— ${senderDisplayName}`,
       reply_to: senderEmail,
     });
+    // The email is OUT. From here nothing may report the send as failed or roll
+    // the packet back — a post-send error (e.g. the audit-log insert) must never
+    // tell the user "failed" for a contract the customer already received, and
+    // must never reset a delivered packet (which would cause a duplicate send).
+    emailSent = true;
 
-    // Audit log — record the send to rebuild_messages.
-    // Includes the Gmail message_id for downstream lookup/diligence.
-    await sb.from('rebuild_messages').insert({
-      project_id: p.id,
-      direction: 'outbound',
-      channel: 'email',
-      status: 'sent',
-      subject,
-      body: emailBody,
-      recipient_type: 'customer',
-      recipient_name: p.customer_name || null,
-      recipient_email: p.customer_email,
-      sent_by_name: senderDisplayName,
-      sent_by_email: senderEmail,
-      gmail_message_id: sendResult.message_id || null,
-    });
+    // Audit log — record the send to rebuild_messages. BEST-EFFORT: a logging
+    // failure can't fail the send, because the email already went out.
+    try {
+      await sb.from('rebuild_messages').insert({
+        project_id: p.id,
+        direction: 'outbound',
+        channel: 'email',
+        status: 'sent',
+        subject,
+        body: emailBody,
+        recipient_type: 'customer',
+        recipient_name: p.customer_name || null,
+        recipient_email: p.customer_email,
+        sent_by_name: senderDisplayName,
+        sent_by_email: senderEmail,
+        gmail_message_id: sendResult.message_id || null,
+      });
+    } catch (logErr) {
+      console.warn('[packet] audit-log insert failed (email already delivered):', logErr);
+    }
 
     toast(isResend ? '✓ Reminder email sent' : '✓ Packet sent to ' + p.customer_email);
-    await loadPacket();
-    await loadSov();
-    renderDetail();
+    try { await loadPacket(); await loadSov(); renderDetail(); } catch (e) { console.warn('[packet] post-send refresh failed:', e); }
+    return;
   } catch (err) {
     console.error('[packet] send failed:', err);
-    // The RPC flips the packet to 'sent' BEFORE the email goes out. If a later
-    // step (e.g. the mailer) fails, the packet would be stranded as 'sent' with
-    // no email delivered — and a plain re-Send then hits "expected draft". Roll
-    // the status back to draft so the user can simply send again.
-    if (flippedToSent) {
+    // Only roll back if the email NEVER went out. If it did, the packet is
+    // legitimately sent — leave it, so we never un-send a delivered contract or
+    // trigger a duplicate on retry. The RPC flips draft→sent before the email,
+    // so a true pre-send failure needs the status returned to draft to retry.
+    if (flippedToSent && !emailSent) {
       try {
         await sb.from('rebuild_contract_packets').update({ status: 'draft' }).eq('id', pkt.id);
         await loadPacket();
