@@ -660,6 +660,7 @@ async function createPacket() {
         mime_type: 'application/pdf',
         uploaded_by_email: state.pmEmail || null,
         push_status: 'skipped',
+        customer_visible: false,   // hidden — we only surface the SIGNED packet
         notes: `Auto-generated from template v${CONTRACT_TEMPLATE_VERSION}`,
       });
 
@@ -706,7 +707,10 @@ async function createPacket() {
         uploaded_by_email: state.pmEmail || null,
         signature_status: 'pending',
         signature_token: signatureToken,
-        customer_visible: true,
+        // Hidden until signed. jg-pandadoc's check_status flips this row to the
+        // signed PDF + customer_visible:true once the customer completes it, so
+        // the only packet document customers see is the signed one.
+        customer_visible: false,
         // Customer email for the "signed copy" email sign.html sends after signing.
         // Without this, emailCopy() bails silently and the customer never receives the PDF.
         signature_sent_to_email: p.customer_email || null,
