@@ -56,6 +56,12 @@ const PACKET_MERGE_ENDPOINT = 'https://jg-packet-merge.josh-70f.workers.dev';
 // Source: github.com/jgimprovements-arch/jg-workers/render-contract
 const PACKET_CONTRACT_GEN_ENDPOINT = 'https://jg-render-contract.josh-70f.workers.dev';
 
+// Cloudflare Worker — PandaDoc e-signature bridge. Creates a PandaDoc document
+// from the tagged merged packet, assigns the customer as the "owner" signer,
+// sends it, and (via check_status) stores the signed PDF + certificate back.
+// Source: github.com/jgimprovements-arch/jg-workers/jg-pandadoc
+const PACKET_PANDADOC_ENDPOINT = 'https://jg-pandadoc.josh-70f.workers.dev';
+
 // Contract template version (bumped when JG_Contract_Template.html is revised)
 const CONTRACT_TEMPLATE_VERSION = '1.0';
 
@@ -566,6 +572,11 @@ async function createPacket() {
       const renderPayload = {
         packet_id: packetRow.id,
         project_id: state.activeProjectId,
+        // Emit PandaDoc field tags on each signature line so the merged packet
+        // is ready for individual e-signature (owner required; joint/guarantor
+        // optional; contractor pre-stamped; dates tagged). Tags are invisible
+        // to the plain render path and ignored by everything except PandaDoc.
+        sign_provider: 'pandadoc',
         fields: {
           // Cover page
           cover_owner_name:        p.customer_name || '',
@@ -861,22 +872,51 @@ async function sendPacket(isResend) {
 
     // Send via platform mailer (Cloudflare Worker → Gmail API).
     // Sender impersonation is via Google Workspace domain-wide delegation.
-    const sendResult = await sendViaPlatformMailer({
-      from: senderEmail,
-      to: p.customer_email,
-      subject,
-      html: emailBody,
-      text: `${isResend ? 'Reminder: your' : 'Your'} JG Restoration contract packet is ready for signature.\n\nReview and sign here: ${signUrl}\n\n— ${senderDisplayName}`,
-      reply_to: senderEmail,
+    // ─── Send via PandaDoc for e-signature ──────────────────────────────
+    // The merged packet carries PandaDoc field tags (rendered with
+    // sign_provider:'pandadoc'), so PandaDoc turns each signature line into an
+    // individually-signable field. jg-pandadoc creates the document, assigns
+    // the customer as the "owner" signer, and emails them directly — replacing
+    // the old sign.html portal. (signToken/signUrl above are retained only for
+    // backward-compatible bookkeeping on the rebuild_documents row.)
+    const packetUrl = activePkt.merged_pdf_url || pkt.merged_pdf_url;
+    if (!packetUrl) throw new Error('Packet has no merged PDF URL — recreate the packet.');
+    const _nm = (p.customer_name || '').trim().split(/\s+/);
+    const pdRes = await fetch(PACKET_PANDADOC_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'create_and_send',
+        packet_id: pkt.id,
+        project_id: p.id || state.activeProjectId,
+        packet_pdf_url: packetUrl,
+        signer: {
+          email: p.customer_email,
+          first_name: _nm[0] || '',
+          last_name: _nm.slice(1).join(' ') || '',
+        },
+      }),
     });
-    // The email is OUT. From here nothing may report the send as failed or roll
-    // the packet back — a post-send error (e.g. the audit-log insert) must never
-    // tell the user "failed" for a contract the customer already received, and
-    // must never reset a delivered packet (which would cause a duplicate send).
+    const pdData = await pdRes.json().catch(() => ({}));
+    if (!pdRes.ok || !pdData.ok) {
+      throw new Error('PandaDoc send failed: ' + (pdData.error || ('HTTP ' + pdRes.status)));
+    }
+    // The customer has been emailed by PandaDoc. From here nothing may report
+    // the send as failed or roll the packet back — the contract is out for
+    // signature, and a rollback would risk a duplicate on retry.
     emailSent = true;
 
-    // Audit log — record the send to rebuild_messages. BEST-EFFORT: a logging
-    // failure can't fail the send, because the email already went out.
+    // Record the PandaDoc document id so we can poll it for completion and pull
+    // the signed copy back (check_status). BEST-EFFORT — never fail the send.
+    try {
+      await sb.from('rebuild_contract_packets')
+        .update({ pandadoc_document_id: pdData.document_id })
+        .eq('id', pkt.id);
+    } catch (idErr) {
+      console.warn('[packet] could not store pandadoc_document_id:', idErr);
+    }
+
+    // Audit log — BEST-EFFORT: a logging failure can't fail the send.
     try {
       await sb.from('rebuild_messages').insert({
         project_id: p.id,
@@ -884,16 +924,15 @@ async function sendPacket(isResend) {
         channel: 'email',
         status: 'sent',
         subject,
-        body: emailBody,
+        body: 'Sent for e-signature via PandaDoc (document ' + pdData.document_id + ').',
         recipient_type: 'customer',
         recipient_name: p.customer_name || null,
         recipient_email: p.customer_email,
         sent_by_name: senderDisplayName,
         sent_by_email: senderEmail,
-        gmail_message_id: sendResult.message_id || null,
       });
     } catch (logErr) {
-      console.warn('[packet] audit-log insert failed (email already delivered):', logErr);
+      console.warn('[packet] audit-log insert failed (doc already sent):', logErr);
     }
 
     toast(isResend ? '✓ Reminder email sent' : '✓ Packet sent to ' + p.customer_email);
