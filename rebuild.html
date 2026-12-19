@@ -11029,7 +11029,7 @@ function openWoEditModal(woId) {
       const _defCh = !_emailValid ? 'sms' : (wo.status === 'sent' && wo.sent_via ? wo.sent_via : 'email');
       const _cls = c => 'btn ch-btn' + (c === _defCh ? ' primary' : '');
       return `
-    <label style="margin-top:10px;">${wo.status === 'sent' ? 'Resend by' : 'Send by'}${!_emailValid ? ' <span style="font-weight:500;color:var(--red);text-transform:none;font-size:11px;">(email invalid — defaulting to Text)</span>' : ''}</label>
+    <label style="margin-top:10px;">${wo.status === 'sent' ? 'Resend by' : 'Send by'}<span id="wo_ch_invalid_note" style="font-weight:500;color:var(--red);text-transform:none;font-size:11px;display:${!_emailValid ? 'inline' : 'none'};"> (email invalid — defaulting to Text)</span></label>
     <div id="wo_channel" style="display:flex;gap:6px;">
       <button type="button" class="${_cls('email')}" data-ch="email" style="flex:1;">📧 Email</button>
       <button type="button" class="${_cls('sms')}" data-ch="sms" style="flex:1;">💬 Text</button>
@@ -11144,19 +11144,34 @@ function openWoEditModal(woId) {
   // which the template defaults smartly (Text when the email is invalid).
   const _primaryChBtn = modal.querySelector('#wo_channel .ch-btn.primary');
   window._woSendChannel = _primaryChBtn ? _primaryChBtn.dataset.ch : 'email';
+  let _woChannelUserPicked = false;
+  function _setWoChannel(ch) {
+    window._woSendChannel = ch;
+    modal.querySelectorAll('#wo_channel .ch-btn').forEach(x => x.classList.toggle('primary', x.dataset.ch === ch));
+  }
   modal.querySelectorAll('#wo_channel .ch-btn').forEach(b => {
     b.addEventListener('click', () => {
-      window._woSendChannel = b.dataset.ch;
-      modal.querySelectorAll('#wo_channel .ch-btn').forEach(x => x.classList.toggle('primary', x === b));
+      _woChannelUserPicked = true;  // once the PM chooses, stop auto-switching
+      _setWoChannel(b.dataset.ch);
     });
   });
-  // Live invalid-email warning as the user types
+  // Live email validation. Toggle the warning + the stale "invalid" note, and —
+  // unless the PM has manually picked a channel — auto-switch the default to Email
+  // the moment a valid address is typed. Previously the default was locked in at
+  // render from the (often empty) on-file email, so a freshly-typed email silently
+  // stayed on the Text fallback and the email never went out.
   const _emIn = modal.querySelector('#wo_email');
   const _emWarn = modal.querySelector('#wo_email_warn');
-  if (_emIn && _emWarn) {
+  const _emInvalidNote = modal.querySelector('#wo_ch_invalid_note');
+  if (_emIn) {
     _emIn.addEventListener('input', () => {
       const v = _emIn.value.trim();
-      _emWarn.style.display = (v && !looksLikeEmail(v)) ? 'block' : 'none';
+      const valid = !!v && looksLikeEmail(v);
+      if (_emWarn) _emWarn.style.display = (v && !valid) ? 'block' : 'none';
+      if (_emInvalidNote) _emInvalidNote.style.display = valid ? 'none' : 'inline';
+      if (!_woChannelUserPicked && modal.querySelector('#wo_channel')) {
+        _setWoChannel(valid ? 'email' : 'sms');
+      }
     });
   }
   // Wire selection-row clicks
