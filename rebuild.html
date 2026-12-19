@@ -4471,6 +4471,20 @@ function renderSelectionRow(s) {
         ${s.attachment_urls.slice(0, 6).map(u => `<a href="${u}" target="_blank" rel="noopener"><img src="${u}" loading="lazy" alt="Selection photo" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ee;display:block;"></a>`).join('')}
         ${s.attachment_urls.length > 6 ? `<span style="align-self:center;font-size:12px;color:var(--muted);">+${s.attachment_urls.length - 6}</span>` : ''}
       </div>` : ''}
+      ${(() => {
+        const links = (Array.isArray(s.product_urls) && s.product_urls.length)
+          ? s.product_urls.filter(l => l && l.url)
+          : (s.product_url ? [{ url: s.product_url, thumb: null, title: null }] : []);
+        if (!links.length) return '';
+        return `<div class="sel-links" style="display:flex;gap:8px;flex-wrap:wrap;margin:8px 0;">
+          ${links.slice(0, 8).map(l => `<a href="${l.url}" target="_blank" rel="noopener" title="${esc(l.title || l.url)}" style="display:block;text-decoration:none;">
+            ${l.thumb
+              ? `<img src="${esc(l.thumb)}" loading="lazy" alt="" style="width:56px;height:56px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ee;display:block;">`
+              : `<span style="width:56px;height:56px;border-radius:6px;border:1px solid #dfe3ee;display:flex;align-items:center;justify-content:center;color:var(--muted);font-size:20px;">🔗</span>`}
+          </a>`).join('')}
+          ${links.length > 8 ? `<span style="align-self:center;font-size:12px;color:var(--muted);">+${links.length - 8}</span>` : ''}
+        </div>`;
+      })()}
       ${s.customer_notes ? `<div class="sel-customer-note">💬 Customer: ${s.customer_notes}</div>` : ''}
       <div class="sel-actions">
         ${(!_locked || _admin) ? `<button class="btn" data-act="edit" data-id="${s.id}">✎ Edit</button>` : `<span class="btn" style="opacity:.55;cursor:not-allowed;" title="Approved selections are locked — recreate to change, or ask an admin">🔒 Locked</span>`}
@@ -4627,8 +4641,9 @@ async function openSelectionEditor(selectionId) {
           </div>
         </div>
         <div class="sel-field" style="margin-top:10px;margin-bottom:0;">
-          <label>🔗 Online Store Link <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--muted);">— shown to the customer for approval</span></label>
-          <input id="sel_product_url" type="url" placeholder="https://… product page the customer can view" value="${esc(s.product_url || '')}">
+          <label>🔗 Online Store Links <span style="font-weight:600;text-transform:none;letter-spacing:0;color:var(--muted);">— add one per option (trim, colors…); shown to the customer for approval</span></label>
+          <div id="sel_links_list"></div>
+          <button type="button" class="btn" id="sel_add_link" style="margin-top:6px;">+ Add link</button>
         </div>
       </div>
 
@@ -4787,6 +4802,87 @@ async function openSelectionEditor(selectionId) {
   let selAudience = 'vendor';
 
   // Set save handler
+  // ── Online store links (multi, with live product thumbnails) ──────────────
+  (function initSelLinks() {
+    const listEl = document.getElementById('sel_links_list');
+    const addBtn = document.getElementById('sel_add_link');
+    if (!listEl || !addBtn) return;
+    const PREVIEW = 'https://jg-link-preview.josh-70f.workers.dev';
+    const PH_CSS = 'width:46px;height:46px;border-radius:6px;border:1px dashed #cfd6e6;display:flex;align-items:center;justify-content:center;color:#9aa3b8;font-size:18px;flex:0 0 auto;';
+    const IMG_CSS = 'width:46px;height:46px;object-fit:cover;border-radius:6px;border:1px solid #dfe3ee;flex:0 0 auto;';
+
+    let seed = (Array.isArray(s.product_urls) && s.product_urls.length)
+      ? s.product_urls.map(l => ({ url: l.url || '', thumb: l.thumb || '', title: l.title || '' }))
+      : (s.product_url ? [{ url: s.product_url, thumb: '', title: '' }] : []);
+    if (!seed.length) seed = [{ url: '', thumb: '', title: '' }];
+
+    function thumbMarkup(thumb) {
+      return thumb
+        ? `<img src="${esc(thumb)}" alt="" style="${IMG_CSS}">`
+        : `<span class="sel-link-thumb" style="${PH_CSS}">🔗</span>`;
+    }
+    function rowHtml(link, i) {
+      return `<div class="sel-link-row" data-i="${i}" style="display:flex;align-items:center;gap:8px;margin-bottom:6px;">
+        <span class="sel-link-thumb-wrap" style="flex:0 0 auto;">${thumbMarkup(link.thumb)}</span>
+        <input class="sel-link-url" type="url" placeholder="https://… product page" value="${esc(link.url || '')}" data-thumb="${esc(link.thumb || '')}" data-title="${esc(link.title || '')}" style="flex:1;">
+        <button type="button" class="btn ghost-red sel-link-remove" title="Remove this link" style="flex:0 0 auto;">✕</button>
+      </div>`;
+    }
+    function collect() {
+      return [...listEl.querySelectorAll('.sel-link-row')].map(row => {
+        const inp = row.querySelector('.sel-link-url');
+        return { url: inp.value.trim(), thumb: inp.dataset.thumb || '', title: inp.dataset.title || '' };
+      });
+    }
+    function render(links) {
+      listEl.innerHTML = links.map((l, i) => rowHtml(l, i)).join('');
+      wire();
+    }
+    function setThumb(row, thumb) {
+      const wrap = row.querySelector('.sel-link-thumb-wrap');
+      if (wrap) wrap.innerHTML = thumbMarkup(thumb);
+    }
+    async function fetchThumb(inp) {
+      const url = inp.value.trim();
+      const row = inp.closest('.sel-link-row');
+      if (!url) { inp.dataset.thumb = ''; inp.dataset.title = ''; setThumb(row, ''); return; }
+      const wrap = row.querySelector('.sel-link-thumb-wrap');
+      if (wrap) wrap.style.opacity = '0.4';
+      try {
+        const r = await fetch(PREVIEW + '?url=' + encodeURIComponent(url));
+        const j = await r.json();
+        if (j && j.ok && j.image) { inp.dataset.thumb = j.image; inp.dataset.title = j.title || ''; setThumb(row, j.image); }
+        else { inp.dataset.thumb = ''; setThumb(row, ''); }
+      } catch (_) { inp.dataset.thumb = ''; setThumb(row, ''); }
+      if (wrap) wrap.style.opacity = '1';
+    }
+    function wire() {
+      listEl.querySelectorAll('.sel-link-url').forEach(inp => {
+        inp.addEventListener('change', () => fetchThumb(inp));
+        inp.addEventListener('blur', () => { if (inp.value.trim() && !inp.dataset.thumb) fetchThumb(inp); });
+      });
+      listEl.querySelectorAll('.sel-link-remove').forEach(btn => {
+        btn.addEventListener('click', () => {
+          const links = collect();
+          const i = parseInt(btn.closest('.sel-link-row').dataset.i, 10);
+          links.splice(i, 1);
+          if (!links.length) links.push({ url: '', thumb: '', title: '' });
+          render(links);
+        });
+      });
+    }
+    addBtn.addEventListener('click', () => {
+      const links = collect();
+      links.push({ url: '', thumb: '', title: '' });
+      render(links);
+      const inputs = listEl.querySelectorAll('.sel-link-url');
+      if (inputs.length) inputs[inputs.length - 1].focus();
+    });
+    render(seed);
+    // Backfill thumbnails for any seeded links that don't have one yet.
+    listEl.querySelectorAll('.sel-link-url').forEach(inp => { if (inp.value.trim() && !inp.dataset.thumb) fetchThumb(inp); });
+  })();
+
   $('#eph_save').onclick = async () => {
     const updates = {
       category: $('#sel_category').value.trim(),
@@ -4801,7 +4897,16 @@ async function openSelectionEditor(selectionId) {
       total_cost: parseFloat($('#sel_total_cost').value) || null,
       vendor_due_date: $('#sel_due_date').value || null,
       pm_notes: $('#sel_pm_notes').value.trim() || null,
-      product_url: $('#sel_product_url').value.trim() || null,
+      product_urls: [...document.querySelectorAll('#sel_links_list .sel-link-row')]
+        .map(row => {
+          const inp = row.querySelector('.sel-link-url');
+          return { url: inp.value.trim(), thumb: inp.dataset.thumb || null, title: inp.dataset.title || null };
+        })
+        .filter(l => l.url),
+      product_url: (() => {
+        const first = document.querySelector('#sel_links_list .sel-link-url');
+        return (first && first.value.trim()) || null;  // kept for backward-compat
+      })(),
       send_audience: selAudience,
     };
     if (!updates.category) { toast('Category is required'); return; }
@@ -5554,7 +5659,12 @@ We have a material selection ready for your review and approval. Please confirm 
       ['Selection', s.category],
       ...(s.description ? [['Details', s.description]] : []),
       ...(s.sku ? [['Make / Model #', s.sku]] : []),
-      ...(s.product_url ? [['View item online', s.product_url]] : []),
+      ...(() => {
+        const links = (Array.isArray(s.product_urls) && s.product_urls.length)
+          ? s.product_urls.filter(l => l && l.url)
+          : (s.product_url ? [{ url: s.product_url }] : []);
+        return links.map((l, i) => [links.length > 1 ? `View option ${i + 1} online` : 'View item online', l.url]);
+      })(),
     ],
     ctaLabel: 'Review &amp; Approve',
     ctaUrl: link,
