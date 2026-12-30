@@ -1,4 +1,4 @@
-// jg-reviews.js — the "send a Google review request" window, shared by the
+// jg-reviews.js — the "send a review request" window, shared by the
 // Reviews tab (timeclock_admin.html) and the project header (rebuild.html).
 //   JGReviews.resend(requestId, { done })   same link again, by text or email
 //   JGReviews.create(project, { done })     first request for a project
@@ -16,7 +16,7 @@
   var ALBI_LIST = 'https://jg-albi-proxy.josh-70f.workers.dev';
   var SENDERS = ['info@jg-restoration.com', 'josh@jg-restoration.com'];
   var LISTING = {
-    appleton: 'https://search.google.com/local/writereview?placeid=ChIJX8ILrGauA4gR9IioK1wyyRg',
+    appleton: 'https://hibu.us/merchants/56595/take_survey?ac=url',   // Hibu form (Josh, 2026-12-30)
     stevens_point: 'https://search.google.com/local/writereview?placeid=ChIJqRWDZo9dbicR74SgGG40-iI'
   };
   var cur = null;
@@ -55,11 +55,14 @@
     return null;
   }
 
+  function site(c) { return c.location === 'stevens_point' ? 'Google' : 'Hibu'; }
+  function ask(c) { return c.location === 'stevens_point' ? 'a Google review' : 'a review'; }   // what the customer reads
+
   function wording(c) {
     var hi = 'Hi ' + (first(c.customer_name) || 'there') + ", it's " + (first(c.sender_name) || 'the team') + ' with JG Restoration';
     return c.isNew
-      ? hi + " — thank you for trusting us with your project! If you have a minute, we'd appreciate your honest feedback in a Google review:"
-      : hi + ". Just following up in case my last note got buried. If you have a minute, we'd appreciate your honest feedback in a Google review:";
+      ? hi + " — thank you for trusting us with your project! If you have a minute, we'd appreciate your honest feedback in " + ask(c) + ":"
+      : hi + ". Just following up in case my last note got buried. If you have a minute, we'd appreciate your honest feedback in " + ask(c) + ":";
   }
 
   function emailHtml(c, msg, link) {
@@ -70,7 +73,7 @@
       '<table role="presentation" cellpadding="0" cellspacing="0" border="0" width="560" style="width:100%;max-width:560px;background:#ffffff;border-radius:10px;overflow:hidden;">' +
       '<tr><td style="background:#0d2d5e;padding:18px 28px;color:#ffffff;font-size:18px;font-weight:bold;">JG Restoration</td></tr>' +
       '<tr><td style="padding:28px 28px 8px;">' + photo + '<p style="margin:0 0 22px;font-size:16px;line-height:1.55;">' + esc(msg).replace(/\n/g, '<br>') + '</p>' +
-      '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="border-radius:6px;background:#c94f00;"><a href="' + link + '" target="_blank" style="display:inline-block;padding:14px 28px;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;">Leave a Google review</a></td></tr></table>' +
+      '<table role="presentation" cellpadding="0" cellspacing="0" border="0"><tr><td style="border-radius:6px;background:#c94f00;"><a href="' + link + '" target="_blank" style="display:inline-block;padding:14px 28px;font-size:16px;font-weight:bold;color:#ffffff;text-decoration:none;">Leave ' + ask(c) + '</a></td></tr></table>' +
       '<p style="margin:26px 0 20px;font-size:15px;line-height:1.5;">Thank you,<br><b>' + esc(c.sender_name || 'JG Restoration') + '</b><br>JG Restoration</p></td></tr>' +
       '<tr><td style="padding:14px 28px;background:#eef1f7;font-size:12px;color:#5b6784;line-height:1.5;">Appleton (920) 428-4200 &nbsp; Stevens Point (715) 600-3883<br>Reply to this email if you would rather not hear from us about this.</td></tr>' +
       '</table></td></tr></table></body></html>';
@@ -101,7 +104,7 @@
 
   function logIt(c, channel) {
     var u = me(), who = u.name || u.email || 'JG Restoration', type = c.isNew ? 'review_requested' : 'review_resent';
-    var note = 'Google review request ' + (c.isNew ? '' : 're-') + (channel === 'email' ? 'emailed' : 'texted') + ' to ' + (c.customer_name || 'customer') + ' by ' + who + ' (' + (c.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + ' listing)';
+    var note = site(c) + ' review request ' + (c.isNew ? '' : 're-') + (channel === 'email' ? 'emailed' : 'texted') + ' to ' + (c.customer_name || 'customer') + ' by ' + who + ' (' + (c.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + ' listing)';
     api('activity_log', { project_id: c.project_id || null, albi_project_id: c.albi_project_id || null, albi_job_number: c.job_id || null, event_type: type, note_text: note, actor_email: u.email || null, actor_name: u.name || null, source: 'platform' }, 'return=minimal')
       .catch(function (e) { console.warn('review activity log failed:', e.message); });
     if (c.albi_project_id) fetch(ALBI_HOOK, { method: 'POST', mode: 'no-cors', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({
@@ -136,8 +139,8 @@
     d.id = 'jgrv';
     d.style.cssText = 'position:fixed;inset:0;z-index:100000;background:rgba(13,29,58,.55);display:flex;align-items:center;justify-content:center;padding:16px;';
     d.innerHTML = '<div role="dialog" aria-modal="true" aria-labelledby="jgrv-title" style="background:#fff;color:#1a2540;border-radius:12px;width:100%;max-width:460px;max-height:92vh;overflow:auto;padding:22px;box-sizing:border-box;">' +
-      '<div id="jgrv-title" style="font-size:18px;font-weight:800;color:#0d2d5e;">' + (c.isNew ? 'Request a Google review' : 'Resend review request') + '</div>' +
-      '<div style="font-size:13px;color:#5b6784;margin-top:3px;">' + esc(c.customer_name || 'Customer') + (c.job_id ? ' · ' + esc(c.job_id) : '') + ' · ' + (c.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + ' listing</div>' + info +
+      '<div id="jgrv-title" style="font-size:18px;font-weight:800;color:#0d2d5e;">' + (c.isNew ? 'Request a review' : 'Resend review request') + '</div>' +
+      '<div style="font-size:13px;color:#5b6784;margin-top:3px;">' + esc(c.customer_name || 'Customer') + (c.job_id ? ' · ' + esc(c.job_id) : '') + ' · ' + (c.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + ' · ' + site(c) + '</div>' + info +
       '<div style="display:flex;gap:8px;margin-top:14px;"><button type="button" id="jgrv-sms" style="' + tab + '">Text</button><button type="button" id="jgrv-email" style="' + tab + '">Email</button></div>' +
       '<div id="jgrv-row-sms"><label for="jgrv-phone" style="' + lab + '">Customer phone</label><input id="jgrv-phone" type="tel" style="' + inp + '" value="' + esc(c.phone || '') + '"></div>' +
       '<div id="jgrv-row-email"><label for="jgrv-to" style="' + lab + '">Customer email</label><input id="jgrv-to" type="email" style="' + inp + '" value="' + esc(c.email || '') + '"><div id="jgrv-hint" style="font-size:12px;color:#5b6784;margin-top:4px;"></div></div>' +
