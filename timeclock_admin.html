@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="jg-session.js?v=1"></script>
+<script src="jg-reviews.js?v=1"></script>
 
 <script src="jg-version-check.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -879,8 +880,8 @@ function showTab(tab, el) {
   }
 
   // PMs are restricted to Swaps only — block attempts to reach other tabs
-  if (isSwapOnlyPM()) {
-    toast('As a PM you only have access to Swap requests on this page');
+  if (isSwapOnlyPM() && tab !== 'reviews') {
+    toast('As a PM you only have access to Swaps and Reviews on this page');
     return;
   }
 
@@ -895,7 +896,7 @@ function showTab(tab, el) {
     toast('Admin access required');
     return;
   }
-  if (payrollTier.includes(tab) && !canReviewTimecards()) {
+  if (payrollTier.includes(tab) && !canReviewTimecards() && !(tab === 'reviews' && canApproveSwap())) {
     toast('Payroll, Office, or Admin access required');
     return;
   }
@@ -1026,7 +1027,7 @@ function render() {
   if (activityTab) activityTab.style.display = (isAdmin() && !pmOnly) ? '' : 'none';
   if (commTab)     commTab.style.display     = (_canViewCommissionsTab() && !pmOnly) ? '' : 'none';
   var reviewsTab = document.getElementById('tab-reviews');
-  if (reviewsTab)  reviewsTab.style.display  = (canPayroll && !pmOnly) ? '' : 'none';
+  if (reviewsTab)  reviewsTab.style.display  = (canPayroll || pmOnly) ? '' : 'none';
   if (timeoffTab)  timeoffTab.style.display  = (canPayroll && !pmOnly) ? '' : 'none';
   if (tsTab)       tsTab.style.display       = (canPayroll && !pmOnly) ? '' : (pmOnly ? 'none' : '');
   if (archTab)     archTab.style.display     = (canPayroll && !pmOnly) ? '' : 'none';
@@ -1039,7 +1040,7 @@ function render() {
   // If a PM-ONLY landed on this page (no Payroll role, no Office/Admin),
   // bounce them to Swaps immediately. But if they have Payroll role,
   // they land on Timesheets (their primary work surface).
-  if (pmOnly && ST.tab !== 'swaps') {
+  if (pmOnly && ST.tab !== 'swaps' && ST.tab !== 'reviews') {
     ST.tab = 'swaps';
     if (swapsTab) {
       document.querySelectorAll('.tc-tab').forEach(function(t) { t.classList.remove('active'); });
@@ -1052,7 +1053,7 @@ function render() {
   else if (ST.tab === 'reports')   { if (canReviewTimecards()) renderReports(); }
   else if (ST.tab === 'routes')   renderRoutes();
   else if (ST.tab === 'commissions') { if (_canViewCommissionsTab()) renderCommissions(); else { ST.tab = 'timesheets'; renderTimesheets(); } }
-  else if (ST.tab === 'reviews')  { if (canReviewTimecards()) renderReviews(); }
+  else if (ST.tab === 'reviews')  { if (canReviewTimecards() || canApproveSwap()) renderReviews(); }
   else if (ST.tab === 'timeoff')  { if (canReviewTimecards()) renderTimeOff(); }
   else if (ST.tab === 'swaps')    { if (canApproveSwap()) renderSwaps(); }
   else if (ST.tab === 'archive')  { if (canReviewTimecards()) renderArchive(); }
@@ -4196,10 +4197,13 @@ async function renderReviews(range) {
   h += !board.length ? none : '<div style="overflow-x:auto;"><table class="tc-table"><thead><tr><th>#</th><th>Name</th><th>Sent</th><th>Opened</th><th>Verified reviews</th></tr></thead><tbody>' +
     board.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td><b>' + escAttr(r.sender_name || 'JG') + '</b></td><td>' + r.sent + '</td><td>' + r.opened + '</td><td>' + r.verified + '</td></tr>'; }).join('') + '</tbody></table></div>';
   h += '</div><div class="card"><div class="card-hdr"><div class="card-title">Customers asked</div></div>';
-  h += !recent.length ? none : '<div style="overflow-x:auto;"><table class="tc-table"><thead><tr><th>Sent</th><th>Customer</th><th>Job</th><th>Sent by</th><th>Listing</th><th>Status</th></tr></thead><tbody>' +
+  h += !recent.length ? none : '<div style="overflow-x:auto;"><table class="tc-table"><thead><tr><th>Sent</th><th>Customer</th><th>Job</th><th>Sent by</th><th>Listing</th><th>Status</th><th></th></tr></thead><tbody>' +
     recent.map(function(r){
       var st = (r.commission_status === 'approved' || r.commission_status === 'paid') ? 'Review verified' : r.opened ? 'Opened, verify the review' : 'Not opened yet';
-      return '<tr><td>' + new Date(r.sent_at).toLocaleDateString() + '</td><td><b>' + escAttr(r.customer_name || '(no name)') + '</b></td><td>' + escAttr(r.job_id || '') + '</td><td>' + escAttr(r.sender_name || '') + '</td><td>' + (r.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + '</td><td>' + st + '</td></tr>';
+      var done = r.commission_status === 'approved' || r.commission_status === 'paid';
+      var again = r.resend_count ? '<div style="font-size:11px;color:var(--muted);">Resent ' + (r.resend_count > 1 ? r.resend_count + ' times, last ' : '') + new Date(r.last_sent_at).toLocaleDateString() + (r.last_channel === 'email' ? ' by email' : ' by text') + (r.last_sent_by ? ', ' + escAttr(r.last_sent_by) : '') + '</div>' : '';
+      var btn = done || !/^[0-9a-f-]{36}$/i.test(r.id || '') ? '' : '<button class="btn btn-sm" onclick="JGReviews.resend(\'' + r.id + '\', { done: renderReviews })">Resend</button>';
+      return '<tr><td>' + new Date(r.sent_at).toLocaleDateString() + again + '</td><td><b>' + escAttr(r.customer_name || '(no name)') + '</b></td><td>' + escAttr(r.job_id || '') + '</td><td>' + escAttr(r.sender_name || '') + '</td><td>' + (r.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + '</td><td>' + st + '</td><td>' + btn + '</td></tr>';
     }).join('') + '</tbody></table></div>';
   body.innerHTML = h + '</div>';
 }

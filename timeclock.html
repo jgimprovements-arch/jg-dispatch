@@ -1442,7 +1442,7 @@ var REVIEW_LINKS = {
 };
 var REVIEW_MESSAGE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvule41/';
 var _revLoc = 'appleton';
-var _revProjectId = null, _revJobId = null, _revJobName = null, _revAlbiId = null;
+var _revProjectId = null, _revJobId = null, _revJobName = null, _revAlbiId = null, _revEmail=null;
 function _revEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return '&#'+c.charCodeAt(0)+';'; }); }
 
 // Warn before asking the same customer twice.
@@ -1495,12 +1495,12 @@ async function lookupReviewJob(){
   var res=document.getElementById('rev-job-results'), found=document.getElementById('rev-job-found');
   res.style.display='none'; res.innerHTML=''; found.style.display='none'; found.textContent='';
   if(!q){ toast('Enter a job number'); return; }
-  var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,albi_project_id,customer_name,customer_phone,market&order=albi_job_number.desc&limit=8');
+  var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,albi_project_id,customer_name,customer_phone,customer_email,market&order=albi_job_number.desc&limit=8');
   if(!rows||!rows.length){
     // Mitigation jobs live only in Albi. Use the job list the app already loaded.
     var ql=q.toLowerCase();
     rows=(TC.jobs||[]).filter(function(j){ return String(j.name||'').toLowerCase().indexOf(ql)!==-1; }).slice(0,8).map(function(j){
-      return { id:'albi-'+j.id, albi_only:true, albi_project_id:j.albiId||null, albi_job_number:j.name, customer_name:'', customer_phone:'', market:j.market }; });
+      return { id:'albi-'+j.id, albi_only:true, albi_project_id:j.albiId||null, albi_job_number:j.name, customer_name:j.custName||'', customer_phone:j.custPhone||'', customer_email:j.custEmail||'', market:j.market }; });
   }
   if(!rows||!rows.length){ toast('No project found for "'+q+'" — enter details manually'); return; }
   if(rows.length===1){ applyReviewJob(rows[0]); return; }
@@ -1512,14 +1512,14 @@ async function lookupReviewJob(){
 }
 function applyReviewJobById(id){ var r=(window._revLookupRows||[]).find(function(x){return x.id===id;}); if(r) applyReviewJob(r); }
 function applyReviewJob(r){
-  _revProjectId=r.albi_only?null:(r.id||null); _revAlbiId=r.albi_project_id?String(r.albi_project_id):null; _revJobId=r.albi_job_number||null; _revJobName=r.customer_name||null;
+  _revProjectId=r.albi_only?null:(r.id||null); _revAlbiId=r.albi_project_id?String(r.albi_project_id):null; _revJobId=r.albi_job_number||null; _revJobName=r.customer_name||null; _revEmail=r.customer_email||null;
   document.getElementById('rev-name').value=r.customer_name||'';
   document.getElementById('rev-phone').value=r.customer_phone||'';
   setReviewLoc(/stevens|point/i.test(r.market||'')?'stevens_point':'appleton');
   var res=document.getElementById('rev-job-results'); res.style.display='none'; res.innerHTML='';
   var found=document.getElementById('rev-job-found'); found.style.display='block';
   found.textContent='✓ '+(r.albi_job_number||'')+' — '+(r.customer_name||'customer')+' loaded. Edit below if needed.';
-  if(r.albi_only) found.textContent='✓ '+(r.albi_job_number||'')+' found in Albi. Enter the customer’s name and phone.';
+  if(r.albi_only && !r.customer_phone) found.textContent='✓ '+(r.albi_job_number||'')+' found in Albi. Enter the customer’s name and phone.';
   showPriorReviews(_revProjectId,_revJobId);
 }
 function openReviewSheet(){
@@ -1527,7 +1527,7 @@ function openReviewSheet(){
   if(n) n.value=''; if(p) p.value=''; if(jb) jb.value='';
   var rr=document.getElementById('rev-job-results'); if(rr){ rr.style.display='none'; rr.innerHTML=''; }
   var rf=document.getElementById('rev-job-found'); if(rf){ rf.style.display='none'; rf.textContent=''; }
-  _revProjectId=null; _revJobId=null; _revJobName=null; _revAlbiId=null;
+  _revProjectId=null; _revJobId=null; _revJobName=null; _revAlbiId=null; _revEmail=null;
   var rp=document.getElementById('rev-prior'); if(rp){ rp.style.display='none'; rp.textContent=''; }
   var mk = /stevens|point/i.test((TC.employee&&TC.employee.market)||'') ? 'stevens_point' : 'appleton';
   setReviewLoc(mk);
@@ -1544,7 +1544,7 @@ async function submitReviewRequest(){
   var emp=TC.employee||{};
   var ins=await sb('/rest/v1/review_requests',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({
     token:token, project_id:_revProjectId||null, job_id:_revJobId||null, job_name:_revJobName||null,
-    customer_name:name||null, customer_phone:phone, location:_revLoc, review_url:REVIEW_LINKS[_revLoc],
+    customer_name:name||null, customer_phone:phone, customer_email:_revEmail||null, location:_revLoc, review_url:REVIEW_LINKS[_revLoc],
     sender_name:emp.name||'JG Tech', sender_id:emp.id||null, sender_role:'tech', channel:'sms', status:'sent', albi_project_id:_revAlbiId||null
   })});
   if(ins===null){ toast('Could not send — try again'); btn.disabled=false; btn.textContent='Send Review Request'; return; }
@@ -2324,7 +2324,7 @@ async function loadJobs() {
         var loc = (p.location || p.locationId || '').toString().toLowerCase();
         var market = (loc.includes('stevens') || loc.includes('point')) ? 'Stevens Point' : 'Appleton';
         var created = p.createdAt || p.createdDate || p.created_at || '';
-        jobMap[jid] = { id: jid, albiId: String(p.id || p.projectId || ''), name: name, market: market, createdAt: created };
+        jobMap[jid] = { id: jid, albiId: String(p.id || p.projectId || ''), name: name, market: market, createdAt: created, custName: p.customerName || '', custPhone: p.customerPhoneNumber || '', custEmail: p.customerEmail || '' };
         jobs.push(jobMap[jid]);
       });
       hasMore = items.length === 50;
