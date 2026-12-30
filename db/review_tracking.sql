@@ -1,0 +1,3 @@
+-- Applied 2026-12-30 as migrations review_request_tracking_staff_only and review_leaderboard_tidy_names.
+-- Functions review_history, review_leaderboard and review_recent answer only verified, active staff
+-- (see jg_require_staff) and never return phone numbers. The review_requests table itself stays closed.

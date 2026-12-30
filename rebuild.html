@@ -2,6 +2,8 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<script src="jg-session.js?v=1"></script>
+<script src="jg-reviews.js?v=1"></script>
 
 <script src="jg-version-check.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -1724,57 +1726,55 @@ const MESSAGE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvule41/';
 // Each request texts a UNIQUE link through jg-review-redirect, which logs the
 // click, creates the $25 pending spiff for the sender, and forwards to the
 // right Google listing. Pay happens only when the spiff is approved.
-const REVIEW_REDIRECT_BASE = 'https://jg-review-redirect.josh-70f.workers.dev';
-const REVIEW_LINKS = {
-  appleton:      'https://search.google.com/local/writereview?placeid=ChIJX8ILrGauA4gR9IioK1wyyRg',
-  stevens_point: 'https://search.google.com/local/writereview?placeid=ChIJqRWDZo9dbicR74SgGG40-iI',
-};
-async function sendReviewRequest({ projectId, customerName, customerPhone, location, jobId, jobName, senderName, senderId, senderRole, senderPhoto }) {
-  const phone = (customerPhone || '').trim();
-  if (!phone) { toast('No customer phone on file'); return false; }
-  const loc = location === 'stevens_point' ? 'stevens_point' : 'appleton';
-  const reviewUrl = REVIEW_LINKS[loc];
-  const token = ((self.crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g, '') : (Date.now().toString(36) + Math.random().toString(36).slice(2))).slice(0, 24);
-  const { error: insErr } = await sb.from('review_requests').insert({
-    token, project_id: projectId || null, customer_name: customerName || null,
-    customer_phone: phone, location: loc, review_url: reviewUrl,
-    sender_name: senderName || 'JG Restoration', sender_id: senderId || null,
-    sender_role: senderRole || null, job_id: jobId || null, job_name: jobName || null,
-    channel: 'sms', status: 'sent',
-  });
-  if (insErr) { toast('Could not log review request: ' + insErr.message); return false; }
-  const link = `${REVIEW_REDIRECT_BASE}/r/${token}`;
-  const first = (customerName || '').split(' ')[0] || 'there';
-  const rep = (senderName || 'JG Restoration').split(' ')[0];
-  const smsText = `Hi ${first}, it's ${rep} with JG Restoration — thank you for trusting us with your project! If you have a minute, we'd appreciate your honest feedback in a Google review: ${link}`;
-  try {
-    await fetch(MESSAGE_HOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ project_id: projectId || null, channel: 'sms', to_phone: toE164(phone),
-        from_name: 'JG Restoration', recipient_name: customerName || null, recipient_type: 'customer',
-        subject: null, body: smsText, media_url: senderPhoto || null }), mode: 'no-cors' });
-  } catch (e) { console.error('review sms send failed', e); }
-  return true;
+// Shows on the project header whether this customer has already been asked.
+async function loadReviewHistory(p) {
+  if (!p) return [];
+  const { data, error } = await sb.rpc('review_history', { p_project: p.id, p_job: p.albi_job_number || null });
+  if (error) { console.warn('review history unavailable:', error.message); return []; }
+  return data || [];
 }
-window.sendReviewRequest = sendReviewRequest;
+function reviewStatusText(r) {
+  const when = new Date(r.sent_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${when} by ${r.sender_name || 'JG'}${r.verified ? ' · review verified' : r.opened ? ' · link opened' : ' · not opened yet'}${r.resend_count ? ` · resent ${new Date(r.last_sent_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' })}` : ''}`;
+}
+async function paintReviewStatus() {
+  const p = state.activeProject; if (!p) return;
+  state.reviewHistory = state.reviewHistory || {};
+  if (!state.reviewHistory[p.id]) {
+    state.reviewHistory[p.id] = loadReviewHistory(p);
+  }
+  const rows = await state.reviewHistory[p.id];
+  const el = document.getElementById('reviewStatus');
+  if (!el || !state.activeProject || state.activeProject.id !== p.id) return;
+  if (!rows.length) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.textContent = `⭐ Review requested ${reviewStatusText(rows[0])}${rows.length > 1 ? ` (${rows.length} sent)` : ''}`;
+  el.title = rows.map(reviewStatusText).join('\n');
+}
 
+// Already asked → resend the same request (no second $25). Otherwise a new one.
+// The window itself (text or email, contact info filled in) is jg-reviews.js.
 async function requestReviewFromProject() {
   const p = state.activeProject; if (!p) return;
-  if (!p.customer_phone) { toast('No customer phone on this project'); return; }
-  const loc = p.market === 'stevens_point' ? 'stevens_point' : 'appleton';
-  const locLabel = loc === 'stevens_point' ? 'Stevens Point' : 'Appleton';
-  if (!confirm(`Text a review request to ${p.customer_name || 'the customer'} at ${fmtPhone(p.customer_phone)}?\n\nGoogle listing: ${locLabel}\nWhoever sends it earns the $25 once you verify the review.`)) return;
-  let senderPhoto = null;
+  const done = () => { if (state.reviewHistory) delete state.reviewHistory[p.id]; paintReviewStatus(); };
+  const prior = await loadReviewHistory(p);
+  if (prior.some((r) => r.verified)) { toast('This customer already left a verified review'); return; }
+  if (prior.length) {
+    if (!prior[0].id) { toast('Already asked. Resend it from the Reviews tab in Time Admin.'); return; }
+    JGReviews.resend(prior[0].id, { done }); return;
+  }
+  let prof = null;
   try {
-    const { data: prof } = await sb.from('employees').select('photo_url').eq('email', (state.pmEmail || '').toLowerCase()).maybeSingle();
-    senderPhoto = prof && prof.photo_url;
-  } catch (e) { /* no headshot is fine — text just goes without the image */ }
-  const ok = await sendReviewRequest({
-    projectId: p.id, customerName: p.customer_name, customerPhone: p.customer_phone,
-    location: loc, jobId: p.albi_job_number || null, jobName: p.customer_name || null,
-    senderName: state.pmName || state.pmEmail || 'JG Restoration', senderId: null, senderRole: 'pm',
-    senderPhoto: senderPhoto || null,
-  });
-  if (ok) toast('⭐ Review request texted to ' + (p.customer_name || 'customer'));
+    const { data } = await sb.from('employees').select('id,photo_url').eq('email', (state.pmEmail || '').toLowerCase()).maybeSingle();
+    prof = data;
+  } catch (e) { /* no headshot is fine */ }
+  JGReviews.create({
+    project_id: p.id, job_id: p.albi_job_number || null, albi_project_id: p.albi_project_id ? String(p.albi_project_id) : null,
+    customer_name: p.customer_name || null, phone: p.customer_phone || '', email: p.customer_email || '',
+    location: p.market === 'stevens_point' ? 'stevens_point' : 'appleton',
+    sender_name: state.pmName || state.pmEmail || 'JG Restoration', sender_id: (prof && prof.id) || null, sender_role: 'pm',
+    sender_photo: (prof && prof.photo_url) || null,
+  }, { done });
 }
 window.requestReviewFromProject = requestReviewFromProject;
 
@@ -3015,6 +3015,7 @@ function renderDetail() {
   ).length;
   const blockedPhases = state.phases.filter(x => x.status === 'blocked').length;
 
+  setTimeout(paintReviewStatus, 0);
   $('#detailPane').innerHTML = `
     <div class="detail-head">
       <div>
@@ -3037,6 +3038,7 @@ function renderDetail() {
             ${p.loss_type ? `<span class="h-tag h-tag-loss">${esc(p.loss_type)}</span>` : ''}
             <span class="h-tag h-tag-scope">Scope: <b>${p.scope_amount ? '$' + Number(p.scope_amount).toLocaleString() : '—'}</b></span>
             ${p.sync_paused ? '<span class="h-tag h-tag-warn">⚠ Albi sync paused</span>' : ''}
+            <span class="h-tag" id="reviewStatus" style="display:none;"></span>
           </div>
         </div>
       </div>
@@ -3051,7 +3053,7 @@ function renderDetail() {
             <button class="albi-ctrl-item" id="btnOpenInAlbi">↗ Edit in Albi</button>
           </div>
         </div>
-        <button class="btn-pill-orange" id="btnRequestReview" onclick="requestReviewFromProject()" title="Text the customer a Google review request">⭐ Request Review</button>
+        <button class="btn-pill-orange" id="btnRequestReview" onclick="requestReviewFromProject()" title="Text or email the customer a Google review request">⭐ Request Review</button>
         ${customerPortalButton(p)}
       </div>
     </div>

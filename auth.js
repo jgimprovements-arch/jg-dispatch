@@ -63,7 +63,7 @@
   window.jgGoogleCb = async function(response){
     clearErr();
     try {
-      var payload = JSON.parse(atob(response.credential.split('.')[1]));
+      var payload = JSON.parse(atob((window.JGSession?JGSession.capture(response):response.credential).split('.')[1]));
       var email = (payload.email || '').toLowerCase();
       if (!email) { showErr('Sign-in failed — no email returned.'); return; }
 
