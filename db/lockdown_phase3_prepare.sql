@@ -48,33 +48,36 @@ $f$;
 create or replace view public.employees_secure as
 with who as materialized (
   select public.jg_trusted() as trusted, m.id as me, coalesce(m.active, false) as staff,
-         public.jg_trusted() or (coalesce(m.active, false) and coalesce(m.roles, '{}') && array['Admin','Payroll']) as hr,
+         -- These two match the page permissions: Office and Payroll review timecards
+         -- (which show pay); only Admin opens employee files.
+         public.jg_trusted() or (coalesce(m.active, false) and coalesce(m.roles, '{}') && array['Admin','Payroll','Office']) as pay,
+         public.jg_trusted() or (coalesce(m.active, false) and coalesce(m.roles, '{}') && array['Admin']) as files,
          public.jg_link_employee() as link
   from (select 1) one left join lateral public.jg_me() m on true
 )
 select e.id, e.name, e.email, e.role, e.market,
-  case when w.hr or e.id = w.me then e.hourly_rate end as hourly_rate,
+  case when w.pay or e.id = w.me then e.hourly_rate end as hourly_rate,
   e.active, e.created_at, e.pto_hours_available, e.pto_hours_used, e.pto_accrual_rate,
-  case when w.hr then e.pto_notes end as pto_notes,
+  case when w.pay then e.pto_notes end as pto_notes,
   e.show_on_dispatch, e.pay_type,
-  case when w.hr or e.id = w.me then e.annual_salary end as annual_salary,
-  case when w.hr or e.id = w.me then e.daily_rate end as daily_rate,
+  case when w.pay or e.id = w.me then e.annual_salary end as annual_salary,
+  case when w.pay or e.id = w.me then e.daily_rate end as daily_rate,
   e.sick_day_limit, e.sick_days_ytd, e.pending_approval, e.phone,
-  case when w.hr or e.id = w.me then e.birthday end as birthday,
+  case when w.files or e.id = w.me then e.birthday end as birthday,
   e.start_date, e.termination_date,
-  case when w.hr then e.paychex_id end as paychex_id,
-  case when w.hr or e.id = w.me then e.default_commission_rate end as default_commission_rate,
+  case when w.pay then e.paychex_id end as paychex_id,
+  case when w.pay or e.id = w.me then e.default_commission_rate end as default_commission_rate,
   e.albi_salesperson_name, e.invite_pending, e.onboarding_signed_at, e.onboarding_signed_name,
-  case when w.hr or e.id = w.me or e.id = w.link then e.address end as address,
-  case when w.hr or e.id = w.me or e.id = w.link then e.dob end as dob,
-  case when w.hr or e.id = w.me or e.id = w.link then e.emergency_contact_name end as emergency_contact_name,
-  case when w.hr or e.id = w.me or e.id = w.link then e.emergency_contact_phone end as emergency_contact_phone,
-  case when w.hr or e.id = w.me or e.id = w.link then e.emergency_contact_relationship end as emergency_contact_relationship,
+  case when w.files or e.id = w.me or e.id = w.link then e.address end as address,
+  case when w.files or e.id = w.me or e.id = w.link then e.dob end as dob,
+  case when w.files or e.id = w.me or e.id = w.link then e.emergency_contact_name end as emergency_contact_name,
+  case when w.files or e.id = w.me or e.id = w.link then e.emergency_contact_phone end as emergency_contact_phone,
+  case when w.files or e.id = w.me or e.id = w.link then e.emergency_contact_relationship end as emergency_contact_relationship,
   e.noncompete_signed_at, e.noncompete_signed_pdf_url, e.personal_email, e.vacation_eligible_date,
   e.reports_to_id, e.org_tier, e.org_x, e.org_y,
-  case when w.hr or e.id = w.me or e.id = w.link then e.city end as city,
-  case when w.hr or e.id = w.me or e.id = w.link then e.state end as state,
-  case when w.hr or e.id = w.me or e.id = w.link then e.zip end as zip,
+  case when w.files or e.id = w.me or e.id = w.link then e.city end as city,
+  case when w.files or e.id = w.me or e.id = w.link then e.state end as state,
+  case when w.files or e.id = w.me or e.id = w.link then e.zip end as zip,
   e.vacation_days_override, e.photo_url
 from public.employees e cross join who w
 where w.trusted or w.staff or e.id = w.me or e.id = w.link;
@@ -87,14 +90,13 @@ declare
   caller  text := coalesce(nullif(current_setting('role', true), 'none'), 'server');
   server  boolean := caller not in ('anon', 'authenticated');
   m       record;
-  is_admin boolean; is_payroll boolean; is_manager boolean;
+  is_admin boolean; is_manager boolean;
   changed jsonb; allowed text[] := '{}'; blocked text; cols text; new_id uuid;
   my_email text := lower(coalesce(auth.jwt() ->> 'email', ''));
 begin
   select * into m from public.jg_me();
   is_admin   := server or public.jg_has_role('Admin');
-  is_payroll := is_admin or public.jg_has_role('Payroll');
-  is_manager := is_payroll or public.jg_has_role('Office', 'Project Manager');
+  is_manager := is_admin or public.jg_has_role('Payroll', 'Office', 'Project Manager');
 
   if tg_op = 'DELETE' then
     if not is_admin then raise exception 'Only an admin can delete an employee' using errcode = '42501'; end if;
@@ -129,9 +131,6 @@ begin
   if changed is null then return new; end if;
 
   if not is_admin then
-    if is_payroll then
-      allowed := allowed || array['hourly_rate','annual_salary','daily_rate','pay_type','default_commission_rate','paychex_id','pto_notes','pto_accrual_rate','address','city','state','zip','dob','birthday','emergency_contact_name','emergency_contact_phone','emergency_contact_relationship','start_date'];
-    end if;
     if is_manager then
       allowed := allowed || array['pto_hours_available','pto_hours_used','sick_days_ytd','vacation_days_override'];
     end if;
