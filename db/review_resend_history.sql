@@ -1,4 +1,4 @@
--- NOT YET APPLIED (2026-12-30). Needs Josh's approval in Supabase.
+-- Applied 2026-12-30 as migration review_history_resend_info. Follows migration review_resend_managers_only.
 -- Lets the project header resend an earlier request, and stops a new row from claiming it was already resent.
 drop function if exists public.review_history(uuid, text);
 create function public.review_history(p_project uuid default null, p_job text default null)
