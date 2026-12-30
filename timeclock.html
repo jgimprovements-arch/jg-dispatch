@@ -832,6 +832,7 @@ if (!window.supabase || !window.supabase.createClient) {
     </div>
     <div id="rev-job-results" style="display:none;margin-top:8px;"></div>
     <div id="rev-job-found" style="display:none;font-size:12px;color:#2e7d32;font-weight:700;margin-top:6px;line-height:1.4;"></div>
+    <div id="rev-prior" style="display:none;font-size:13px;color:#8a4b00;background:#fff4e5;border:1px solid #f5c98a;border-radius:10px;padding:10px 12px;margin-top:8px;line-height:1.4;"></div>
     <div class="field-label">Customer Name</div>
     <input type="text" id="rev-name" class="field-input" placeholder="First & last name">
     <div class="field-label">Customer Phone</div>
@@ -1052,6 +1053,16 @@ if (!window.supabase || !window.supabase.createClient) {
 <!-- TEAM PANEL -->
 <div id="team-panel" style="display:none;">
   <div class="body">
+    <div class="team-card">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;">
+        <div class="section-title">⭐ Review Requests</div>
+        <div style="display:flex;gap:6px;">
+          <button type="button" id="lb-month" onclick="loadReviewBoard('month')" style="padding:8px 12px;border-radius:16px;border:1px solid var(--border);font-size:12px;font-weight:700;cursor:pointer;">This month</button>
+          <button type="button" id="lb-all" onclick="loadReviewBoard('all')" style="padding:8px 12px;border-radius:16px;border:1px solid var(--border);font-size:12px;font-weight:700;cursor:pointer;">All time</button>
+        </div>
+      </div>
+      <div id="review-board"><div class="empty">Loading...</div></div>
+    </div>
     <div class="team-card">
       <div class="section-title" style="margin-bottom:10px;">Clocked In Now</div>
       <div id="team-active-list"><div class="empty">Loading...</div></div>
@@ -1431,7 +1442,47 @@ var REVIEW_LINKS = {
 };
 var REVIEW_MESSAGE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvule41/';
 var _revLoc = 'appleton';
-var _revProjectId = null, _revJobId = null, _revJobName = null;
+var _revProjectId = null, _revJobId = null, _revJobName = null, _revAlbiId = null;
+function _revEsc(s){ return String(s==null?'':s).replace(/[&<>"']/g,function(c){ return '&#'+c.charCodeAt(0)+';'; }); }
+
+// Warn before asking the same customer twice.
+async function showPriorReviews(projectId, job){
+  var box=document.getElementById('rev-prior'); box.style.display='none'; box.textContent='';
+  if(!projectId && !job) return;
+  var rows=await sb('/rest/v1/rpc/review_history',{method:'POST',body:JSON.stringify({p_project:projectId||null,p_job:job||null})});
+  if(!Array.isArray(rows)||!rows.length||_revJobId!==(job||null)) return;
+  var r=rows[0], when=new Date(r.sent_at).toLocaleDateString(undefined,{month:'short',day:'numeric'});
+  box.textContent='Already asked on '+when+' by '+(r.sender_name||'JG')+(r.verified?'. Review verified.':r.opened?'. They opened the link.':'. Not opened yet.');
+  box.style.display='block';
+}
+
+// Records the request in the platform activity log and on the Albi timeline.
+function logReviewRequest(customer){
+  var emp=TC.employee||{}, who=emp.name||(TC.user&&TC.user.name)||'JG Tech';
+  var note='Google review request texted to '+(customer||'customer')+' by '+who+' ('+(_revLoc==='stevens_point'?'Stevens Point':'Appleton')+' listing)';
+  sb('/rest/v1/activity_log',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({
+    project_id:_revProjectId||null, albi_project_id:_revAlbiId||null, albi_job_number:_revJobId||null,
+    event_type:'review_requested', note_text:note, actor_email:(TC.user&&TC.user.email)||null, actor_name:who, source:'timeclock'})});
+  if(!_revAlbiId) return;
+  fetch('https://hooks.zapier.com/hooks/catch/12653197/uvugxag/',{method:'POST',mode:'no-cors',headers:{'Content-Type':'application/json'},body:JSON.stringify({
+    albi_project_id:_revAlbiId, albi_job_number:_revJobId||'', event_type:'review_requested', note_text:note, actor:(TC.user&&TC.user.email)||'platform', timestamp:new Date().toISOString()})})
+    .catch(function(e){ console.warn('Albi note failed:',e); });
+}
+
+async function loadReviewBoard(range){
+  range=range==='all'?'all':'month';
+  ['month','all'].forEach(function(k){ var b=document.getElementById('lb-'+k), on=k===range; if(b){ b.style.background=on?'var(--navy)':'transparent'; b.style.color=on?'#fff':'var(--text)'; b.setAttribute('aria-pressed',on); } });
+  var el=document.getElementById('review-board'); if(!el) return;
+  var now=new Date(), since=range==='month'?new Date(now.getFullYear(),now.getMonth(),1).toISOString():null;
+  var rows=await sb('/rest/v1/rpc/review_leaderboard',{method:'POST',body:JSON.stringify({p_since:since})});
+  if(!Array.isArray(rows)){ el.innerHTML='<div class="empty">Sign out and back in to see this.</div>'; return; }
+  if(!rows.length){ el.innerHTML='<div class="empty">No requests '+(range==='month'?'this month':'')+' yet. Send the first one from the Clock tab.</div>'; return; }
+  var me=((TC.employee&&TC.employee.name)||'').trim().toLowerCase();
+  el.innerHTML='<div style="display:grid;grid-template-columns:28px 1fr 52px 60px 62px;gap:4px;font-size:12px;color:var(--muted);font-weight:700;padding:6px 0;border-bottom:1px solid var(--border);"><span></span><span>Name</span><span style="text-align:right;">Sent</span><span style="text-align:right;">Opened</span><span style="text-align:right;">Reviews</span></div>'+
+    rows.map(function(r,i){ var mine=me&&String(r.sender_name||'').trim().toLowerCase()===me;
+      return '<div style="display:grid;grid-template-columns:28px 1fr 52px 60px 62px;gap:4px;align-items:center;font-size:14px;padding:11px 0;border-bottom:1px solid var(--border);'+(mine?'font-weight:700;':'')+'"><span style="color:var(--muted);">'+(i+1)+'</span><span>'+_revEsc(r.sender_name||'JG')+(mine?' (you)':'')+'</span><span style="text-align:right;">'+r.sent+'</span><span style="text-align:right;">'+r.opened+'</span><span style="text-align:right;">'+r.verified+'</span></div>';
+    }).join('');
+}
 function _revE164(p){ var d=(p||'').replace(/\D/g,''); if(d.length===10) return '+1'+d; if(d.length===11&&d[0]==='1') return '+'+d; return (p||'').trim(); }
 function setReviewLoc(loc){
   _revLoc = (loc==='stevens_point') ? 'stevens_point' : 'appleton';
@@ -1444,7 +1495,13 @@ async function lookupReviewJob(){
   var res=document.getElementById('rev-job-results'), found=document.getElementById('rev-job-found');
   res.style.display='none'; res.innerHTML=''; found.style.display='none'; found.textContent='';
   if(!q){ toast('Enter a job number'); return; }
-  var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,customer_name,customer_phone,market&order=albi_job_number.desc&limit=8');
+  var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,albi_project_id,customer_name,customer_phone,market&order=albi_job_number.desc&limit=8');
+  if(!rows||!rows.length){
+    // Mitigation jobs live only in Albi. Use the job list the app already loaded.
+    var ql=q.toLowerCase();
+    rows=(TC.jobs||[]).filter(function(j){ return String(j.name||'').toLowerCase().indexOf(ql)!==-1; }).slice(0,8).map(function(j){
+      return { id:'albi-'+j.id, albi_only:true, albi_project_id:j.albiId||null, albi_job_number:j.name, customer_name:'', customer_phone:'', market:j.market }; });
+  }
   if(!rows||!rows.length){ toast('No project found for "'+q+'" — enter details manually'); return; }
   if(rows.length===1){ applyReviewJob(rows[0]); return; }
   window._revLookupRows=rows;
@@ -1455,20 +1512,23 @@ async function lookupReviewJob(){
 }
 function applyReviewJobById(id){ var r=(window._revLookupRows||[]).find(function(x){return x.id===id;}); if(r) applyReviewJob(r); }
 function applyReviewJob(r){
-  _revProjectId=r.id||null; _revJobId=r.albi_job_number||null; _revJobName=r.customer_name||null;
+  _revProjectId=r.albi_only?null:(r.id||null); _revAlbiId=r.albi_project_id?String(r.albi_project_id):null; _revJobId=r.albi_job_number||null; _revJobName=r.customer_name||null;
   document.getElementById('rev-name').value=r.customer_name||'';
   document.getElementById('rev-phone').value=r.customer_phone||'';
   setReviewLoc(/stevens|point/i.test(r.market||'')?'stevens_point':'appleton');
   var res=document.getElementById('rev-job-results'); res.style.display='none'; res.innerHTML='';
   var found=document.getElementById('rev-job-found'); found.style.display='block';
   found.textContent='✓ '+(r.albi_job_number||'')+' — '+(r.customer_name||'customer')+' loaded. Edit below if needed.';
+  if(r.albi_only) found.textContent='✓ '+(r.albi_job_number||'')+' found in Albi. Enter the customer’s name and phone.';
+  showPriorReviews(_revProjectId,_revJobId);
 }
 function openReviewSheet(){
   var n=document.getElementById('rev-name'), p=document.getElementById('rev-phone'), jb=document.getElementById('rev-job');
   if(n) n.value=''; if(p) p.value=''; if(jb) jb.value='';
   var rr=document.getElementById('rev-job-results'); if(rr){ rr.style.display='none'; rr.innerHTML=''; }
   var rf=document.getElementById('rev-job-found'); if(rf){ rf.style.display='none'; rf.textContent=''; }
-  _revProjectId=null; _revJobId=null; _revJobName=null;
+  _revProjectId=null; _revJobId=null; _revJobName=null; _revAlbiId=null;
+  var rp=document.getElementById('rev-prior'); if(rp){ rp.style.display='none'; rp.textContent=''; }
   var mk = /stevens|point/i.test((TC.employee&&TC.employee.market)||'') ? 'stevens_point' : 'appleton';
   setReviewLoc(mk);
   var sb2=document.getElementById('rev-send'); if(sb2){ sb2.disabled=false; sb2.textContent='Send Review Request'; }
@@ -1485,7 +1545,7 @@ async function submitReviewRequest(){
   var ins=await sb('/rest/v1/review_requests',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({
     token:token, project_id:_revProjectId||null, job_id:_revJobId||null, job_name:_revJobName||null,
     customer_name:name||null, customer_phone:phone, location:_revLoc, review_url:REVIEW_LINKS[_revLoc],
-    sender_name:emp.name||'JG Tech', sender_id:emp.id||null, sender_role:'tech', channel:'sms', status:'sent'
+    sender_name:emp.name||'JG Tech', sender_id:emp.id||null, sender_role:'tech', channel:'sms', status:'sent', albi_project_id:_revAlbiId||null
   })});
   if(ins===null){ toast('Could not send — try again'); btn.disabled=false; btn.textContent='Send Review Request'; return; }
   var link=REVIEW_REDIRECT_BASE+'/r/'+token;
@@ -1496,6 +1556,7 @@ async function submitReviewRequest(){
     await fetch(REVIEW_MESSAGE_HOOK,{method:'POST',headers:{'Content-Type':'application/json'},mode:'no-cors',
       body:JSON.stringify({channel:'sms',to_phone:_revE164(phone),from_name:'JG Restoration',recipient_name:name||null,recipient_type:'customer',subject:null,body:smsText,media_url:(emp.photo_url||null)})});
   }catch(e){ console.error('review sms failed',e); }
+  logReviewRequest(name);
   btn.disabled=false; btn.textContent='Send Review Request';
   closeReviewSheet();
   toast('⭐ Review request sent — $25 is yours once they review!');
@@ -2263,7 +2324,7 @@ async function loadJobs() {
         var loc = (p.location || p.locationId || '').toString().toLowerCase();
         var market = (loc.includes('stevens') || loc.includes('point')) ? 'Stevens Point' : 'Appleton';
         var created = p.createdAt || p.createdDate || p.created_at || '';
-        jobMap[jid] = { id: jid, name: name, market: market, createdAt: created };
+        jobMap[jid] = { id: jid, albiId: String(p.id || p.projectId || ''), name: name, market: market, createdAt: created };
         jobs.push(jobMap[jid]);
       });
       hasMore = items.length === 50;
@@ -4953,6 +5014,7 @@ function switchTab(tab, direction) {
 }
 
 async function loadTeamData() {
+  loadReviewBoard('month');
   var fmtTime = function(iso){ var d=new Date(iso),h=d.getHours()%12||12,m=d.getMinutes(),ap=d.getHours()>=12?'PM':'AM'; return h+':'+(m<10?'0':'')+m+' '+ap; };
   var fmtDur  = function(mins){ return Math.floor(mins/60)+'h '+(mins%60)+'m'; };
   var colors  = ['#1565c0','#2e7d32','#e65100','#6a1b9a','#00838f','#c62828','#4527a0'];

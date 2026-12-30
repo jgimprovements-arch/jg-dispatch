@@ -172,6 +172,7 @@ if (!window.supabase || !window.supabase.createClient) {
   <button class="tc-tab" id="tab-reports" onclick="showTab('reports',this)">📊 Reports</button>
   <button class="tc-tab" id="tab-routes" onclick="showTab('routes',this)">🗺 Routes & Live</button>
   <button class="tc-tab" id="tab-commissions" onclick="showTab('commissions',this)">💵 Approve Commissions</button>
+  <button class="tc-tab" id="tab-reviews" onclick="showTab('reviews',this)">⭐ Reviews</button>
   <button class="tc-tab" id="tab-timeoff" onclick="showTab('timeoff',this)">🏖 Time Off</button>
   <button class="tc-tab" id="tab-swaps" onclick="showTab('swaps',this)">🔄 Swaps</button>
   <button class="tc-tab" id="tab-archive" onclick="showTab('archive',this)">🗄 Archive</button>
@@ -888,7 +889,7 @@ function showTab(tab, el) {
   // reach them. Old list gated everything to Admin; that meant giving
   // Payroll users admin, defeating the purpose of the tier.
   var adminOnly = ['employees'];
-  var payrollTier = ['reports', 'archive', 'timeoff'];
+  var payrollTier = ['reports', 'archive', 'timeoff', 'reviews'];
   var mapTabs = ['routes'];
   if (adminOnly.includes(tab) && !isAdmin()) {
     toast('Admin access required');
@@ -1024,6 +1025,8 @@ function render() {
   if (routeTab)    routeTab.style.display    = (canViewMaps() && !pmOnly) ? '' : 'none';
   if (activityTab) activityTab.style.display = (isAdmin() && !pmOnly) ? '' : 'none';
   if (commTab)     commTab.style.display     = (_canViewCommissionsTab() && !pmOnly) ? '' : 'none';
+  var reviewsTab = document.getElementById('tab-reviews');
+  if (reviewsTab)  reviewsTab.style.display  = (canPayroll && !pmOnly) ? '' : 'none';
   if (timeoffTab)  timeoffTab.style.display  = (canPayroll && !pmOnly) ? '' : 'none';
   if (tsTab)       tsTab.style.display       = (canPayroll && !pmOnly) ? '' : (pmOnly ? 'none' : '');
   if (archTab)     archTab.style.display     = (canPayroll && !pmOnly) ? '' : 'none';
@@ -1049,6 +1052,7 @@ function render() {
   else if (ST.tab === 'reports')   { if (canReviewTimecards()) renderReports(); }
   else if (ST.tab === 'routes')   renderRoutes();
   else if (ST.tab === 'commissions') { if (_canViewCommissionsTab()) renderCommissions(); else { ST.tab = 'timesheets'; renderTimesheets(); } }
+  else if (ST.tab === 'reviews')  { if (canReviewTimecards()) renderReviews(); }
   else if (ST.tab === 'timeoff')  { if (canReviewTimecards()) renderTimeOff(); }
   else if (ST.tab === 'swaps')    { if (canApproveSwap()) renderSwaps(); }
   else if (ST.tab === 'archive')  { if (canReviewTimecards()) renderArchive(); }
@@ -4165,6 +4169,40 @@ function _buildCutoffAckPanel(selPeriodLabel, periods) {
 // ═════════════════════════════════════════════════════════════════════
 
 var _swapFilter = { status: 'pending' };
+
+// ── REVIEWS: who is asking, and which customers have been asked ──
+async function renderReviews(range) {
+  range = range === 'month' ? 'month' : (range === 'all' ? 'all' : (ST.reviewRange || 'month'));
+  ST.reviewRange = range;
+  var body = document.getElementById('tc-body');
+  body.innerHTML = '<div class="card"><div class="empty" style="padding:24px;">Loading...</div></div>';
+  var now = new Date();
+  var since = range === 'month' ? new Date(now.getFullYear(), now.getMonth(), 1).toISOString() : null;
+  var post = function(b){ return { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(b) }; };
+  var res = await Promise.all([
+    sb('/rest/v1/rpc/review_leaderboard', post({ p_since: since })),
+    sb('/rest/v1/rpc/review_recent', post({ p_limit: 200 }))
+  ]);
+  if (ST.tab !== 'reviews') return;
+  var board = res[0], recent = res[1];
+  if (!Array.isArray(board) || !Array.isArray(recent)) {
+    body.innerHTML = '<div class="card"><div class="empty" style="padding:24px;">Sign out and back in to see reviews.</div></div>';
+    return;
+  }
+  var none = '<div class="empty" style="padding:24px;">No review requests yet.</div>';
+  var h = '<div class="card"><div class="card-hdr"><div class="card-title">⭐ Review Request Leaderboard</div><div style="display:flex;gap:6px;">' +
+    '<button class="btn btn-sm" onclick="renderReviews(\'month\')"' + (range === 'month' ? ' style="background:var(--navy);color:#fff;"' : '') + '>This month</button>' +
+    '<button class="btn btn-sm" onclick="renderReviews(\'all\')"' + (range === 'all' ? ' style="background:var(--navy);color:#fff;"' : '') + '>All time</button></div></div>';
+  h += !board.length ? none : '<div style="overflow-x:auto;"><table class="tc-table"><thead><tr><th>#</th><th>Name</th><th>Sent</th><th>Opened</th><th>Verified reviews</th></tr></thead><tbody>' +
+    board.map(function(r, i){ return '<tr><td>' + (i + 1) + '</td><td><b>' + escAttr(r.sender_name || 'JG') + '</b></td><td>' + r.sent + '</td><td>' + r.opened + '</td><td>' + r.verified + '</td></tr>'; }).join('') + '</tbody></table></div>';
+  h += '</div><div class="card"><div class="card-hdr"><div class="card-title">Customers asked</div></div>';
+  h += !recent.length ? none : '<div style="overflow-x:auto;"><table class="tc-table"><thead><tr><th>Sent</th><th>Customer</th><th>Job</th><th>Sent by</th><th>Listing</th><th>Status</th></tr></thead><tbody>' +
+    recent.map(function(r){
+      var st = (r.commission_status === 'approved' || r.commission_status === 'paid') ? 'Review verified' : r.opened ? 'Opened, verify the review' : 'Not opened yet';
+      return '<tr><td>' + new Date(r.sent_at).toLocaleDateString() + '</td><td><b>' + escAttr(r.customer_name || '(no name)') + '</b></td><td>' + escAttr(r.job_id || '') + '</td><td>' + escAttr(r.sender_name || '') + '</td><td>' + (r.location === 'stevens_point' ? 'Stevens Point' : 'Appleton') + '</td><td>' + st + '</td></tr>';
+    }).join('') + '</tbody></table></div>';
+  body.innerHTML = h + '</div>';
+}
 
 function renderSwaps() {
   if (!canApproveSwap()) { document.getElementById('tc-body').innerHTML = '<div class="card"><div class="empty" style="padding:24px;">Admin, Office, or PM access required.</div></div>'; return; }

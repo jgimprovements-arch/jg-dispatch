@@ -1730,7 +1730,7 @@ const REVIEW_LINKS = {
   appleton:      'https://search.google.com/local/writereview?placeid=ChIJX8ILrGauA4gR9IioK1wyyRg',
   stevens_point: 'https://search.google.com/local/writereview?placeid=ChIJqRWDZo9dbicR74SgGG40-iI',
 };
-async function sendReviewRequest({ projectId, customerName, customerPhone, location, jobId, jobName, senderName, senderId, senderRole, senderPhoto }) {
+async function sendReviewRequest({ projectId, customerName, customerPhone, location, jobId, jobName, senderName, senderId, senderRole, senderPhoto, albiProjectId }) {
   const phone = (customerPhone || '').trim();
   if (!phone) { toast('No customer phone on file'); return false; }
   const loc = location === 'stevens_point' ? 'stevens_point' : 'appleton';
@@ -1741,6 +1741,7 @@ async function sendReviewRequest({ projectId, customerName, customerPhone, locat
     customer_phone: phone, location: loc, review_url: reviewUrl,
     sender_name: senderName || 'JG Restoration', sender_id: senderId || null,
     sender_role: senderRole || null, job_id: jobId || null, job_name: jobName || null,
+    albi_project_id: albiProjectId ? String(albiProjectId) : null,
     channel: 'sms', status: 'sent',
   });
   if (insErr) { toast('Could not log review request: ' + insErr.message); return false; }
@@ -1758,12 +1759,40 @@ async function sendReviewRequest({ projectId, customerName, customerPhone, locat
 }
 window.sendReviewRequest = sendReviewRequest;
 
+// Shows on the project header whether this customer has already been asked.
+async function loadReviewHistory(p) {
+  if (!p) return [];
+  const { data, error } = await sb.rpc('review_history', { p_project: p.id, p_job: p.albi_job_number || null });
+  if (error) { console.warn('review history unavailable:', error.message); return []; }
+  return data || [];
+}
+function reviewStatusText(r) {
+  const when = new Date(r.sent_at).toLocaleDateString(undefined, { month: 'short', day: 'numeric' });
+  return `${when} by ${r.sender_name || 'JG'}${r.verified ? ' · review verified' : r.opened ? ' · link opened' : ' · not opened yet'}`;
+}
+async function paintReviewStatus() {
+  const p = state.activeProject; if (!p) return;
+  state.reviewHistory = state.reviewHistory || {};
+  if (!state.reviewHistory[p.id]) {
+    state.reviewHistory[p.id] = loadReviewHistory(p);
+  }
+  const rows = await state.reviewHistory[p.id];
+  const el = document.getElementById('reviewStatus');
+  if (!el || !state.activeProject || state.activeProject.id !== p.id) return;
+  if (!rows.length) { el.style.display = 'none'; return; }
+  el.style.display = '';
+  el.textContent = `⭐ Review requested ${reviewStatusText(rows[0])}${rows.length > 1 ? ` (${rows.length} sent)` : ''}`;
+  el.title = rows.map(reviewStatusText).join('\n');
+}
+
 async function requestReviewFromProject() {
   const p = state.activeProject; if (!p) return;
   if (!p.customer_phone) { toast('No customer phone on this project'); return; }
   const loc = p.market === 'stevens_point' ? 'stevens_point' : 'appleton';
   const locLabel = loc === 'stevens_point' ? 'Stevens Point' : 'Appleton';
-  if (!confirm(`Text a review request to ${p.customer_name || 'the customer'} at ${fmtPhone(p.customer_phone)}?\n\nGoogle listing: ${locLabel}\nWhoever sends it earns the $25 once you verify the review.`)) return;
+  const prior = await loadReviewHistory(p);
+  const priorNote = prior.length ? `Already asked: ${reviewStatusText(prior[0])}.\nSend another one?\n\n` : '';
+  if (!confirm(`${priorNote}Text a review request to ${p.customer_name || 'the customer'} at ${fmtPhone(p.customer_phone)}?\n\nGoogle listing: ${locLabel}\nWhoever sends it earns the $25 once you verify the review.`)) return;
   let senderPhoto = null;
   try {
     const { data: prof } = await sb.from('employees').select('photo_url').eq('email', (state.pmEmail || '').toLowerCase()).maybeSingle();
@@ -1773,9 +1802,14 @@ async function requestReviewFromProject() {
     projectId: p.id, customerName: p.customer_name, customerPhone: p.customer_phone,
     location: loc, jobId: p.albi_job_number || null, jobName: p.customer_name || null,
     senderName: state.pmName || state.pmEmail || 'JG Restoration', senderId: null, senderRole: 'pm',
-    senderPhoto: senderPhoto || null,
+    senderPhoto: senderPhoto || null, albiProjectId: p.albi_project_id || null,
   });
-  if (ok) toast('⭐ Review request texted to ' + (p.customer_name || 'customer'));
+  if (ok) {
+    toast('⭐ Review request texted to ' + (p.customer_name || 'customer'));
+    if (state.reviewHistory) delete state.reviewHistory[p.id];
+    paintReviewStatus();
+    logToAlbi('review_requested', `Google review request texted to ${p.customer_name || 'customer'} by ${state.pmName || state.pmEmail || 'JG Restoration'} (${locLabel} listing)`, { project: p });
+  }
 }
 window.requestReviewFromProject = requestReviewFromProject;
 
@@ -3016,6 +3050,7 @@ function renderDetail() {
   ).length;
   const blockedPhases = state.phases.filter(x => x.status === 'blocked').length;
 
+  setTimeout(paintReviewStatus, 0);
   $('#detailPane').innerHTML = `
     <div class="detail-head">
       <div>
@@ -3038,6 +3073,7 @@ function renderDetail() {
             ${p.loss_type ? `<span class="h-tag h-tag-loss">${esc(p.loss_type)}</span>` : ''}
             <span class="h-tag h-tag-scope">Scope: <b>${p.scope_amount ? '$' + Number(p.scope_amount).toLocaleString() : '—'}</b></span>
             ${p.sync_paused ? '<span class="h-tag h-tag-warn">⚠ Albi sync paused</span>' : ''}
+            <span class="h-tag" id="reviewStatus" style="display:none;"></span>
           </div>
         </div>
       </div>
