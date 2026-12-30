@@ -11399,6 +11399,43 @@ function calcDailyRate() {
   if (dailyEl && salary) dailyEl.value = (salary / 260).toFixed(2);
 }
 
+function _resizeHeadshot(file, maxDim, quality) {
+  return new Promise(function (resolve) {
+    try {
+      var img = new Image(); var url = URL.createObjectURL(file);
+      img.onload = function () {
+        var scale = Math.min(1, maxDim / Math.max(img.width, img.height));
+        var cw = Math.round(img.width * scale), ch = Math.round(img.height * scale);
+        var c = document.createElement('canvas'); c.width = cw; c.height = ch;
+        c.getContext('2d').drawImage(img, 0, 0, cw, ch);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { resolve(b || file); }, 'image/jpeg', quality);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(file); };
+      img.src = url;
+    } catch (e) { resolve(file); }
+  });
+}
+async function uploadEmpHeadshot(input) {
+  var file = input.files && input.files[0]; if (!file) return;
+  var statusEl = document.getElementById('emp-photo-status');
+  if (statusEl) statusEl.textContent = 'Uploading…';
+  try {
+    var blob = await _resizeHeadshot(file, 640, 0.82);   // keep it MMS-friendly (carriers drop big images)
+    var path = 'headshots/' + Date.now() + '.jpg';
+    var up = await fetch(SB_URL + '/storage/v1/object/rebuild-message-attachments/' + path, {
+      method: 'POST',
+      headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'image/jpeg', 'x-upsert': 'true' },
+      body: blob
+    });
+    if (!up.ok) { console.error('headshot upload', up.status, await up.text().catch(function(){return '';})); if (statusEl) statusEl.textContent = 'Upload failed — try again'; toast('Headshot upload failed'); return; }
+    var url = SB_URL + '/storage/v1/object/public/rebuild-message-attachments/' + path;
+    document.getElementById('emp-photo-url').value = url;
+    var prev = document.getElementById('emp-photo-preview'); if (prev) { prev.src = url; prev.style.display = 'block'; }
+    if (statusEl) statusEl.textContent = '✓ Photo ready — Save to keep it';
+  } catch (e) { console.error(e); if (statusEl) statusEl.textContent = 'Upload error'; toast('Headshot upload error'); }
+}
+
 function buildEmpForm(emp) {
   var roles = ['Technician','Carpenter','Project Manager','Estimator','Sales','Payroll','Office','Admin'];
   return '<div class="form-row">' +
@@ -11408,6 +11445,15 @@ function buildEmpForm(emp) {
     '<div class="form-row">' +
     '<div><label class="form-label">Backup Sign-In Email <span style="font-size:10px;color:var(--muted);font-weight:400;">(optional — can be any email)</span></label><input class="form-input" id="emp-personal-email" type="text" value="'+(emp.personal_email||'')+'" placeholder="their other address"></div>' +
     '</div>' +
+    '<div style="border-top:1px solid var(--border);margin:12px 0;padding-top:12px;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;">Headshot <span style="font-weight:400;text-transform:none;">— used on review-request texts</span></div>' +
+    '<div class="form-row"><div style="display:flex;align-items:center;gap:14px;">' +
+      '<img id="emp-photo-preview" src="'+escAttr(emp.photo_url||'')+'" style="width:64px;height:64px;border-radius:50%;object-fit:cover;background:#eef1f6;border:1px solid var(--border);'+(emp.photo_url?'':'display:none;')+'">' +
+      '<div>' +
+        '<input type="hidden" id="emp-photo-url" value="'+escAttr(emp.photo_url||'')+'">' +
+        '<input type="file" id="emp-photo-file" accept="image/*" onchange="uploadEmpHeadshot(this)" style="font-size:13px;">' +
+        '<div id="emp-photo-status" style="font-size:11px;color:var(--muted);margin-top:4px;">'+(emp.photo_url?'Photo on file — pick a new one to replace':'JPG/PNG — a clear, friendly face shot works best')+'</div>' +
+      '</div>' +
+    '</div></div>' +
     '<div style="border-top:1px solid var(--border);margin:12px 0;padding-top:12px;font-size:11px;font-weight:700;color:var(--muted);text-transform:uppercase;letter-spacing:.04em;">Home Address &amp; Emergency Contact</div>' +
     '<div class="form-row">' +
     '<div><label class="form-label">Street Address</label><input class="form-input" id="emp-address" type="text" value="'+escAttr(emp.address||'')+'" placeholder="312 Sterling Ave"></div>' +
@@ -11553,6 +11599,7 @@ async function saveEmployee(opts) {
     pto_accrual_rate: parseFloat(document.getElementById('emp-pto-accrual').value) || 0,
     pto_notes: (document.getElementById('emp-pto-notes').value || '').trim(),
     default_commission_rate: parseFloat((document.getElementById('emp-comm-rate')||{}).value) || null,
+    photo_url: ((document.getElementById('emp-photo-url')||{}).value || '').trim() || null,
     albi_salesperson_name: ((document.getElementById('emp-albi-sales-name')||{}).value || '').trim() || null,
     paychex_id: (((document.getElementById('emp-paychex-id')||{}).value) || ((document.getElementById('emp-paychex-id-sal')||{}).value) || '').trim() || null
   };

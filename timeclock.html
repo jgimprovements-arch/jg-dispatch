@@ -702,6 +702,7 @@ if (!window.supabase || !window.supabase.createClient) {
         <span class="clock-btn-icon">🔨</span>
         <span class="clock-btn-label">CLOCK IN</span>
       </button>
+      <button id="btnReviewReq" onclick="openReviewSheet()" style="width:100%;margin-top:12px;padding:14px;background:#fff;border:1.5px solid var(--orange);border-radius:14px;color:var(--orange);font-size:15px;font-weight:700;font-family:'DM Sans',sans-serif;cursor:pointer;">⭐ Request a Review ($25)</button>
       <div id="early-banner" style="display:none;background:rgba(198,40,40,.08);border:1.5px solid #c62828;border-radius:10px;padding:10px 14px;margin-bottom:10px;align-items:center;gap:10px;">
         <span style="font-size:18px;">⏰</span>
         <div>
@@ -814,6 +815,33 @@ if (!window.supabase || !window.supabase.createClient) {
     </div>
     <button id="job-sheet-btn" style="font-size:16px;font-weight:700;padding:18px;border-radius:14px;border:none;color:#fff;cursor:pointer;width:100%;font-family:'DM Sans',sans-serif;"></button>
     <button onclick="closeJobSheet()" style="width:100%;margin-top:10px;padding:13px;background:transparent;border:1.5px solid var(--border);border-radius:12px;font-size:14px;font-weight:600;color:var(--muted);cursor:pointer;font-family:'DM Sans',sans-serif;">Cancel</button>
+  </div>
+</div>
+
+<!-- REVIEW REQUEST SHEET -->
+<div class="sheet-overlay" id="review-sheet" onclick="if(event.target===this)closeReviewSheet()">
+  <div class="sheet" onclick="event.stopPropagation()">
+    <div class="sheet-handle"></div>
+    <div class="sheet-title">⭐ Request a Review</div>
+    <p style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5;">Text the customer a Google review link. When they open it, a <b>$25 spiff</b> lands on your timecard — approved once the review is verified.</p>
+    <div class="field-label">Job Number</div>
+    <div style="display:flex;gap:8px;">
+      <input type="text" id="rev-job" class="field-input" placeholder="e.g. 3553 or Greil-3553" style="flex:1;margin-top:0;" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupReviewJob();}">
+      <button type="button" onclick="lookupReviewJob()" style="padding:0 18px;background:var(--navy);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;">🔍</button>
+    </div>
+    <div id="rev-job-results" style="display:none;margin-top:8px;"></div>
+    <div id="rev-job-found" style="display:none;font-size:12px;color:#2e7d32;font-weight:700;margin-top:6px;line-height:1.4;"></div>
+    <div class="field-label">Customer Name</div>
+    <input type="text" id="rev-name" class="field-input" placeholder="First & last name">
+    <div class="field-label">Customer Phone</div>
+    <input type="tel" id="rev-phone" class="field-input" placeholder="(920) 555-1234">
+    <div class="field-label">Location</div>
+    <div style="display:flex;gap:6px;padding:3px;background:var(--surface);border:1px solid var(--border);border-radius:10px;">
+      <button type="button" id="rev-loc-appleton" onclick="setReviewLoc('appleton')" style="flex:1;padding:10px;border-radius:8px;border:none;background:transparent;color:var(--text);font-size:13px;font-weight:700;cursor:pointer;font-family:'DM Sans',sans-serif;">Appleton</button>
+      <button type="button" id="rev-loc-stevens_point" onclick="setReviewLoc('stevens_point')" style="flex:1;padding:10px;border-radius:8px;border:none;background:transparent;color:var(--text);font-size:13px;font-weight:700;cursor:pointer;font-family:'DM Sans',sans-serif;">Stevens Point</button>
+    </div>
+    <button class="submit-btn" id="rev-send" onclick="submitReviewRequest()">Send Review Request</button>
+    <button onclick="closeReviewSheet()" style="width:100%;margin-top:10px;padding:13px;background:transparent;border:1.5px solid var(--border);border-radius:12px;font-size:14px;font-weight:600;color:var(--muted);cursor:pointer;font-family:'DM Sans',sans-serif;">Cancel</button>
   </div>
 </div>
 
@@ -1392,6 +1420,84 @@ async function sb(path, opts) {
   var text = await r.text();
   if (!text || text === '') return true; // 204 no content = success
   try { return JSON.parse(text); } catch(e) { return null; }
+}
+
+// ─── Review requests ($25 spiff; create-on-click via jg-review-redirect) ───
+var REVIEW_REDIRECT_BASE = 'https://jg-review-redirect.josh-70f.workers.dev';
+var REVIEW_LINKS = {
+  appleton:      'https://search.google.com/local/writereview?placeid=ChIJX8ILrGauA4gR9IioK1wyyRg',
+  stevens_point: 'https://search.google.com/local/writereview?placeid=ChIJqRWDZo9dbicR74SgGG40-iI',
+};
+var REVIEW_MESSAGE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvule41/';
+var _revLoc = 'appleton';
+var _revProjectId = null, _revJobId = null, _revJobName = null;
+function _revE164(p){ var d=(p||'').replace(/\D/g,''); if(d.length===10) return '+1'+d; if(d.length===11&&d[0]==='1') return '+'+d; return (p||'').trim(); }
+function setReviewLoc(loc){
+  _revLoc = (loc==='stevens_point') ? 'stevens_point' : 'appleton';
+  var a=document.getElementById('rev-loc-appleton'), s=document.getElementById('rev-loc-stevens_point');
+  if(a){ a.style.background=_revLoc==='appleton'?'var(--orange)':'transparent'; a.style.color=_revLoc==='appleton'?'#fff':'var(--text)'; }
+  if(s){ s.style.background=_revLoc==='stevens_point'?'var(--orange)':'transparent'; s.style.color=_revLoc==='stevens_point'?'#fff':'var(--text)'; }
+}
+async function lookupReviewJob(){
+  var q=(document.getElementById('rev-job').value||'').trim();
+  var res=document.getElementById('rev-job-results'), found=document.getElementById('rev-job-found');
+  res.style.display='none'; res.innerHTML=''; found.style.display='none'; found.textContent='';
+  if(!q){ toast('Enter a job number'); return; }
+  var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,customer_name,customer_phone,market&order=albi_job_number.desc&limit=8');
+  if(!rows||!rows.length){ toast('No project found for "'+q+'" — enter details manually'); return; }
+  if(rows.length===1){ applyReviewJob(rows[0]); return; }
+  window._revLookupRows=rows;
+  res.style.display='block';
+  res.innerHTML=rows.map(function(r){
+    return '<button type="button" onclick=\'applyReviewJobById("'+r.id+'")\' style="display:block;width:100%;text-align:left;padding:10px 12px;margin-bottom:6px;background:var(--bg);border:1.5px solid var(--border);border-radius:10px;font-size:13px;cursor:pointer;font-family:\'DM Sans\',sans-serif;"><b>'+(r.albi_job_number||'?')+'</b> — '+(r.customer_name||'(no name)')+'</button>';
+  }).join('');
+}
+function applyReviewJobById(id){ var r=(window._revLookupRows||[]).find(function(x){return x.id===id;}); if(r) applyReviewJob(r); }
+function applyReviewJob(r){
+  _revProjectId=r.id||null; _revJobId=r.albi_job_number||null; _revJobName=r.customer_name||null;
+  document.getElementById('rev-name').value=r.customer_name||'';
+  document.getElementById('rev-phone').value=r.customer_phone||'';
+  setReviewLoc(/stevens|point/i.test(r.market||'')?'stevens_point':'appleton');
+  var res=document.getElementById('rev-job-results'); res.style.display='none'; res.innerHTML='';
+  var found=document.getElementById('rev-job-found'); found.style.display='block';
+  found.textContent='✓ '+(r.albi_job_number||'')+' — '+(r.customer_name||'customer')+' loaded. Edit below if needed.';
+}
+function openReviewSheet(){
+  var n=document.getElementById('rev-name'), p=document.getElementById('rev-phone'), jb=document.getElementById('rev-job');
+  if(n) n.value=''; if(p) p.value=''; if(jb) jb.value='';
+  var rr=document.getElementById('rev-job-results'); if(rr){ rr.style.display='none'; rr.innerHTML=''; }
+  var rf=document.getElementById('rev-job-found'); if(rf){ rf.style.display='none'; rf.textContent=''; }
+  _revProjectId=null; _revJobId=null; _revJobName=null;
+  var mk = /stevens|point/i.test((TC.employee&&TC.employee.market)||'') ? 'stevens_point' : 'appleton';
+  setReviewLoc(mk);
+  var sb2=document.getElementById('rev-send'); if(sb2){ sb2.disabled=false; sb2.textContent='Send Review Request'; }
+  document.getElementById('review-sheet').classList.add('open');
+}
+function closeReviewSheet(){ var o=document.getElementById('review-sheet'); if(o) o.classList.remove('open'); }
+async function submitReviewRequest(){
+  var name=(document.getElementById('rev-name').value||'').trim();
+  var phone=(document.getElementById('rev-phone').value||'').trim();
+  if(!phone){ toast('Enter the customer phone'); return; }
+  var btn=document.getElementById('rev-send'); btn.disabled=true; btn.textContent='Sending…';
+  var token=((self.crypto&&crypto.randomUUID)?crypto.randomUUID().replace(/-/g,''):(Date.now().toString(36)+Math.random().toString(36).slice(2))).slice(0,24);
+  var emp=TC.employee||{};
+  var ins=await sb('/rest/v1/review_requests',{method:'POST',headers:{Prefer:'return=minimal'},body:JSON.stringify({
+    token:token, project_id:_revProjectId||null, job_id:_revJobId||null, job_name:_revJobName||null,
+    customer_name:name||null, customer_phone:phone, location:_revLoc, review_url:REVIEW_LINKS[_revLoc],
+    sender_name:emp.name||'JG Tech', sender_id:emp.id||null, sender_role:'tech', channel:'sms', status:'sent'
+  })});
+  if(ins===null){ toast('Could not send — try again'); btn.disabled=false; btn.textContent='Send Review Request'; return; }
+  var link=REVIEW_REDIRECT_BASE+'/r/'+token;
+  var first=(name||'').split(' ')[0]||'there';
+  var rep=(emp.name||'JG Restoration').split(' ')[0];
+  var smsText='Hi '+first+", it's "+rep+' with JG Restoration — thank you for trusting us with your project! A quick Google review means a lot, and mentioning '+rep+' by name is a big plus. Photos of the work are a great bonus if you have them: '+link;
+  try{
+    await fetch(REVIEW_MESSAGE_HOOK,{method:'POST',headers:{'Content-Type':'application/json'},mode:'no-cors',
+      body:JSON.stringify({channel:'sms',to_phone:_revE164(phone),from_name:'JG Restoration',recipient_name:name||null,recipient_type:'customer',subject:null,body:smsText,media_url:(emp.photo_url||null)})});
+  }catch(e){ console.error('review sms failed',e); }
+  btn.disabled=false; btn.textContent='Send Review Request';
+  closeReviewSheet();
+  toast('⭐ Review request sent — $25 is yours once they review!');
 }
 
 // GPS 

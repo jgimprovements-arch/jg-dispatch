@@ -1720,6 +1720,64 @@ const ALBI_PROXY_URL = 'https://jg-albi-proxy.josh-70f.workers.dev';
 const ALBI_NOTE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvugxag/';
 const MESSAGE_HOOK = 'https://hooks.zapier.com/hooks/catch/12653197/uvule41/';
 
+// ─── Review requests ($25 spiff via create-on-click attribution) ───
+// Each request texts a UNIQUE link through jg-review-redirect, which logs the
+// click, creates the $25 pending spiff for the sender, and forwards to the
+// right Google listing. Pay happens only when the spiff is approved.
+const REVIEW_REDIRECT_BASE = 'https://jg-review-redirect.josh-70f.workers.dev';
+const REVIEW_LINKS = {
+  appleton:      'https://search.google.com/local/writereview?placeid=ChIJX8ILrGauA4gR9IioK1wyyRg',
+  stevens_point: 'https://search.google.com/local/writereview?placeid=ChIJqRWDZo9dbicR74SgGG40-iI',
+};
+async function sendReviewRequest({ projectId, customerName, customerPhone, location, jobId, jobName, senderName, senderId, senderRole, senderPhoto }) {
+  const phone = (customerPhone || '').trim();
+  if (!phone) { toast('No customer phone on file'); return false; }
+  const loc = location === 'stevens_point' ? 'stevens_point' : 'appleton';
+  const reviewUrl = REVIEW_LINKS[loc];
+  const token = ((self.crypto && crypto.randomUUID) ? crypto.randomUUID().replace(/-/g, '') : (Date.now().toString(36) + Math.random().toString(36).slice(2))).slice(0, 24);
+  const { error: insErr } = await sb.from('review_requests').insert({
+    token, project_id: projectId || null, customer_name: customerName || null,
+    customer_phone: phone, location: loc, review_url: reviewUrl,
+    sender_name: senderName || 'JG Restoration', sender_id: senderId || null,
+    sender_role: senderRole || null, job_id: jobId || null, job_name: jobName || null,
+    channel: 'sms', status: 'sent',
+  });
+  if (insErr) { toast('Could not log review request: ' + insErr.message); return false; }
+  const link = `${REVIEW_REDIRECT_BASE}/r/${token}`;
+  const first = (customerName || '').split(' ')[0] || 'there';
+  const rep = (senderName || 'JG Restoration').split(' ')[0];
+  const smsText = `Hi ${first}, it's ${rep} with JG Restoration — thank you for trusting us with your project! A quick Google review means a lot, and mentioning ${rep} by name is a big plus. Photos of the work are a great bonus if you have them: ${link}`;
+  try {
+    await fetch(MESSAGE_HOOK, { method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ project_id: projectId || null, channel: 'sms', to_phone: toE164(phone),
+        from_name: 'JG Restoration', recipient_name: customerName || null, recipient_type: 'customer',
+        subject: null, body: smsText, media_url: senderPhoto || null }), mode: 'no-cors' });
+  } catch (e) { console.error('review sms send failed', e); }
+  return true;
+}
+window.sendReviewRequest = sendReviewRequest;
+
+async function requestReviewFromProject() {
+  const p = state.activeProject; if (!p) return;
+  if (!p.customer_phone) { toast('No customer phone on this project'); return; }
+  const loc = p.market === 'stevens_point' ? 'stevens_point' : 'appleton';
+  const locLabel = loc === 'stevens_point' ? 'Stevens Point' : 'Appleton';
+  if (!confirm(`Text a review request to ${p.customer_name || 'the customer'} at ${fmtPhone(p.customer_phone)}?\n\nGoogle listing: ${locLabel}\nWhoever sends it earns the $25 once you verify the review.`)) return;
+  let senderPhoto = null;
+  try {
+    const { data: prof } = await sb.from('employees').select('photo_url').eq('email', (state.pmEmail || '').toLowerCase()).maybeSingle();
+    senderPhoto = prof && prof.photo_url;
+  } catch (e) { /* no headshot is fine — text just goes without the image */ }
+  const ok = await sendReviewRequest({
+    projectId: p.id, customerName: p.customer_name, customerPhone: p.customer_phone,
+    location: loc, jobId: p.albi_job_number || null, jobName: p.customer_name || null,
+    senderName: state.pmName || state.pmEmail || 'JG Restoration', senderId: null, senderRole: 'pm',
+    senderPhoto: senderPhoto || null,
+  });
+  if (ok) toast('⭐ Review request texted to ' + (p.customer_name || 'customer'));
+}
+window.requestReviewFromProject = requestReviewFromProject;
+
 // ─── Platform Mailer (Cloudflare Worker) ────────────────────────────────────
 // Server-side mail sender that impersonates the logged-in PM via Gmail API
 // domain-wide delegation. Replaces Zapier MESSAGE_HOOK for transactional sends.
@@ -2993,6 +3051,7 @@ function renderDetail() {
             <button class="albi-ctrl-item" id="btnOpenInAlbi">↗ Edit in Albi</button>
           </div>
         </div>
+        <button class="btn-pill-orange" id="btnRequestReview" onclick="requestReviewFromProject()" title="Text the customer a Google review request">⭐ Request Review</button>
         ${customerPortalButton(p)}
       </div>
     </div>
