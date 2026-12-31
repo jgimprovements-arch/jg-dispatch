@@ -20,40 +20,74 @@
   'use strict';
 
   // ── MENU DEFINITION ── single source of truth
+  // key: the name used by the Access tab (Time Clock / Payroll), so changes there apply here.
+  // allow: titles that may use the page when the Access tab has no setting for it.
+  // main: titles that use it daily. Everyone else allowed finds it under "More".
+  var PM = 'Project Manager', ALL = ['Technician', 'Carpenter', PM, 'Estimator', 'Sales', 'Payroll', 'Office', 'Admin'];
+  var DESK = [PM, 'Estimator', 'Sales', 'Payroll', 'Office', 'Admin'];
   var SIDEBAR_MENU = [
-    { section: 'PLATFORM' },
-    { label: 'Hub',                 icon: '🏠',  url: 'hub.html' },
-    { label: 'My To-Dos',           icon: '✅',  url: 'todos.html' },
-    { label: 'Contacts',            icon: '📇',  url: 'contacts.html' },
-
-    { section: 'OPERATIONS' },
-    { label: 'Dispatch',            icon: '📋',  url: 'index.html' },
-    { label: 'Rebuild Scheduler',   icon: '🔨',  url: 'rebuild.html' },
-    { label: 'Subcontractors',      icon: '🧰',  url: 'subs.html' },
-    { label: 'Fleet',               icon: '🚐',  url: 'vehicles.html' },
-
-    { section: 'TIME' },
-    { label: 'Time Clock / Payroll',icon: '⏱',  url: 'timeclock_admin.html' },
-    { label: 'Time Reports',        icon: '📊',  url: 'time_reports.html' },
-    { label: 'Clock In/Out',        icon: '🕐',  url: 'timeclock.html' },
-
-    { section: 'SALES' },
-    { label: 'Sales Dashboard',     icon: '📈',  url: 'sales.html' },
-
-    { section: 'AI TOOLS' },
-    { label: 'QA Review',           icon: '🔍',  url: 'qa.html' },
-    { label: 'Adjuster Rebuttal',   icon: '⚖️',  url: 'adjuster.html' },
-    { label: 'Recon Estimate',      icon: '🏗️',  url: 'recon.html' },
-
-    { section: 'INSIGHTS' },
-    { label: 'Adjuster Intel',      icon: '🧠',  url: 'intelligence.html' },
-    { label: 'PM Performance',      icon: '🏆',  url: 'pm_dashboard.html' },
-
-    { section: 'ADMIN' },
-    { label: 'Admin Panel',         icon: '🛡',  url: 'admin.html' }
+    { label: 'My To-Dos',           icon: '✅',  url: 'todos.html',           key: 'todos',           allow: ALL,  main: ALL },
+    { label: 'Dispatch',            icon: '📋',  url: 'index.html',           key: 'dispatch',        allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM, 'Estimator', 'Office', 'Admin'] },
+    { label: 'Rebuild Scheduler',   icon: '🔨',  url: 'rebuild.html',         key: 'rebuild',         allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM, 'Estimator', 'Office', 'Admin'] },
+    { label: 'Subcontractors',      icon: '🧰',  url: 'subs.html',            key: 'subs',            allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM] },
+    { label: 'Time Clock / Payroll',icon: '⏱',  url: 'timeclock_admin.html', key: 'timeclock_admin', allow: [PM, 'Payroll', 'Office', 'Admin'], main: [PM, 'Payroll', 'Office', 'Admin'], always: [PM, 'Payroll'] },
+    { label: 'Clock In/Out',        icon: '🕐',  url: 'timeclock.html',       key: 'timeclock',       allow: ALL,  main: ['Technician', 'Carpenter', PM, 'Estimator', 'Sales', 'Payroll', 'Office'], always: ALL },
+    { label: 'Sales Dashboard',     icon: '📈',  url: 'sales.html',           key: 'sales',           allow: DESK, main: ['Sales', 'Admin'], always: ['Sales'] },
+    { label: 'Contacts',            icon: '📇',  url: 'contacts.html',        key: 'contacts',        allow: ALL,  main: ALL },
+    { label: 'Admin Panel',         icon: '🛡',  url: 'admin.html',           key: 'admin',           allow: ['Admin'], main: ['Admin'] },
+    { label: 'Fleet',               icon: '🚐',  url: 'vehicles.html',        key: 'fleet',           allow: [PM, 'Office', 'Admin'], main: [] },
+    { label: 'Time Reports',        icon: '📊',  url: 'time_reports.html',    key: 'time_reports',    allow: [PM, 'Office', 'Admin'], main: ['Payroll'] },
+    { label: 'QA Review',           icon: '🔍',  url: 'qa.html',              key: 'qa',              allow: [PM, 'Estimator', 'Office', 'Admin'], main: [] },
+    { label: 'Adjuster Rebuttal',   icon: '⚖️',  url: 'adjuster.html',        key: 'adjuster',        allow: [PM, 'Estimator', 'Office', 'Admin'], main: ['Estimator'] },
+    { label: 'Recon Estimate',      icon: '🏗️',  url: 'recon.html',           key: 'recon',           allow: [PM, 'Estimator', 'Admin'], main: ['Estimator'] },
+    { label: 'Adjuster Intel',      icon: '🧠',  url: 'intelligence.html',    key: 'intelligence',    allow: [PM, 'Estimator', 'Office', 'Admin'], main: [] },
+    { label: 'PM Performance',      icon: '🏆',  url: 'pm_dashboard.html',    key: 'pm_dashboard',    allow: [PM, 'Office', 'Admin'], main: [] }
   ];
 
-  // ── CSS ── scoped to #jg-sidebar, matches existing hub.html styling
+  // ── WHO SEES WHAT ──
+  // This only tidies the menu. It is not a lock: each page still does its own checks.
+  var SB = 'https://nuykvchgecpiuikoerze.supabase.co/rest/v1/';
+  var KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s';
+  var ADMIN_EMAILS = ['josh@jg-restoration.com', 'josh.greil@jg-restoration.com', 'lisa@jg-restoration.com', 'jgimprovements@gmail.com'];
+  function read(k) { try { return JSON.parse(localStorage.getItem(k) || 'null'); } catch (e) { return null; } }
+  function myEmail() { var u = read('jg_platform_user') || read('jg_tc_user'); return u && u.email ? String(u.email).toLowerCase() : ''; }
+  function profile() { var p = read('jg_menu_profile'); return p && p.email === myEmail() && p.roles && p.roles.length ? p : null; }
+  function overlap(a, b) { return (a || []).some(function (x) { return (b || []).indexOf(x) !== -1; }); }
+
+  // Returns { main, more }. When we don't know who this is, show everything rather than hide work.
+  function menuFor(p) {
+    if (!p) return { main: SIDEBAR_MENU.slice(), more: [] };
+    var set = p.settings || {}, extra = set['_emp_' + p.id] || [], deny = set['_deny_' + p.id] || [];
+    var out = { main: [], more: [] };
+    SIDEBAR_MENU.forEach(function (m) {
+      if (deny.indexOf(m.key) !== -1) return;
+      var given = extra.indexOf(m.key) !== -1;
+      if (!given && !overlap(p.roles, set[m.key] || m.allow) && !overlap(p.roles, m.always)) return;
+      out[overlap(p.roles, m.main) ? 'main' : 'more'].push(m);
+    });
+    if (out.more.length === 1) { out.main = out.main.concat(out.more); out.more = []; }
+    return out;
+  }
+
+  function refreshProfile() {
+    var email = myEmail(); if (!email) return;
+    var h = { apikey: KEY, Authorization: 'Bearer ' + KEY }, e = encodeURIComponent(email);
+    var get = function (path) { return fetch(SB + path, { headers: h }).then(function (r) { if (!r.ok) throw new Error(r.status); return r.json(); }); };
+    Promise.all([
+      get('employees?or=(email.eq.' + e + ',personal_email.eq.' + e + ')&select=id,role&limit=1'),
+      get('access_settings?id=eq.current&select=settings').catch(function () { return []; })
+    ]).then(function (d) {
+      var emp = d[0] && d[0][0], roles = emp ? String(emp.role || '').split(',').map(function (r) { return r.trim(); }).filter(Boolean) : [];
+      if (ADMIN_EMAILS.indexOf(email) !== -1 && roles.indexOf('Admin') === -1) roles.push('Admin');
+      if (!roles.length) return;
+      var next = JSON.stringify({ email: email, id: emp ? emp.id : null, roles: roles, settings: (d[1][0] && d[1][0].settings) || {} });
+      if (next === localStorage.getItem('jg_menu_profile')) return;
+      localStorage.setItem('jg_menu_profile', next);
+      injectSidebar(); tryPopulateUser();
+    }).catch(function () { /* keep the menu that is showing */ });
+  }
+
+  // ── CSS ── scoped to #jg-sidebar, platform styling
   var CSS = `
 #jg-sidebar{position:fixed;left:0;top:0;bottom:0;width:48px;background:#0d2d5e;display:flex;flex-direction:column;z-index:90;box-shadow:2px 0 12px rgba(0,0,0,.15);transition:width .22s cubic-bezier(.4,0,.2,1);overflow:hidden;white-space:nowrap;font-family:'DM Sans',system-ui,sans-serif;}
 #jg-sidebar:hover,#jg-sidebar.expanded{width:200px;z-index:200;box-shadow:4px 0 24px rgba(0,0,0,.3);overflow-y:auto;}
@@ -66,6 +100,11 @@
 #jg-sidebar a.sb-lnk{display:flex;align-items:center;gap:10px;padding:9px 14px;font-size:12px;font-weight:500;color:rgba(255,255,255,.65);text-decoration:none;border-left:3px solid transparent;transition:all .15s;flex-shrink:0;}
 #jg-sidebar a.sb-lnk:hover{background:rgba(255,255,255,.08);color:#fff;border-left-color:rgba(255,255,255,.3);}
 #jg-sidebar a.sb-lnk.active{background:rgba(255,255,255,.12);color:#fff;border-left-color:#e85d04;font-weight:600;}
+#jg-sidebar .sb-more{display:flex;align-items:center;gap:10px;width:100%;padding:9px 14px;font:500 12px 'DM Sans',system-ui,sans-serif;color:rgba(255,255,255,.65);background:none;border:0;border-left:3px solid transparent;border-top:1px solid rgba(255,255,255,.1);margin-top:6px;cursor:pointer;text-align:left;flex-shrink:0;}
+#jg-sidebar .sb-more:hover{background:rgba(255,255,255,.08);color:#fff;}
+#jg-sidebar .sb-more:focus-visible,#jg-sidebar a.sb-lnk:focus-visible{outline:2px solid #fff;outline-offset:-2px;}
+#jg-sidebar .sb-more-list[hidden]{display:none;}
+#jg-sidebar .sb-more-list{flex-shrink:0;}
 #jg-sidebar .sb-icon{font-size:16px;width:20px;text-align:center;flex-shrink:0;}
 #jg-sidebar .sb-label{opacity:0;transition:opacity .15s .05s;overflow:hidden;}
 #jg-sidebar:hover .sb-label,#jg-sidebar.expanded .sb-label{opacity:1;}
@@ -91,18 +130,19 @@ body{padding-left:48px;box-sizing:border-box;}
     var activePage = currentFilename();
     var html = '<div class="sb-logo"><img src="https://jgimprovements-arch.github.io/jg-dispatch/logo.png" alt="JG"></div>';
 
-    SIDEBAR_MENU.forEach(function(item) {
-      if (item.section) {
-        html += '<div class="sb-sec">' + item.section + '</div>';
-      } else {
-        var linkPage = item.url.split('?')[0];
-        var isActive = (linkPage === activePage);
-        html += '<a href="' + item.url + '" class="sb-lnk' + (isActive ? ' active' : '') + '">';
-        html += '<span class="sb-icon">' + item.icon + '</span>';
-        html += '<span class="sb-label">' + item.label + '</span>';
-        html += '</a>';
-      }
-    });
+    var link = function (item) {
+      var isActive = item.url === activePage;
+      return '<a href="' + item.url + '" class="sb-lnk' + (isActive ? ' active' : '') + '">' +
+        '<span class="sb-icon">' + item.icon + '</span><span class="sb-label">' + item.label + '</span></a>';
+    };
+    var menu = menuFor(profile());
+    html += menu.main.map(link).join('');
+    if (menu.more.length) {
+      var open = menu.more.some(function (m) { return m.url === activePage; });
+      html += '<button type="button" class="sb-lnk sb-more" aria-expanded="' + open + '" onclick="var o=this.getAttribute(\'aria-expanded\')!==\'true\';this.setAttribute(\'aria-expanded\',o);this.nextElementSibling.hidden=!o;">' +
+        '<span class="sb-icon">⋯</span><span class="sb-label">More</span></button>' +
+        '<div class="sb-more-list"' + (open ? '' : ' hidden') + '>' + menu.more.map(link).join('') + '</div>';
+    }
 
     html += '<div class="sb-btm">';
     html += '<div class="sb-user" onclick="if(typeof jgSignOut===\'function\')jgSignOut();else window.location=\'hub.html\'" title="Sign out">';
@@ -160,10 +200,11 @@ body{padding-left:48px;box-sizing:border-box;}
   function init() {
     injectSidebar();
     tryPopulateUser();
+    refreshProfile();
     setTimeout(tryPopulateUser, 500);
     setTimeout(tryPopulateUser, 1500);
     window.addEventListener('storage', function(e) {
-      if (e.key === 'jg_platform_user') tryPopulateUser();
+      if (e.key === 'jg_platform_user') { tryPopulateUser(); refreshProfile(); }
     });
   }
 
@@ -181,7 +222,8 @@ body{padding-left:48px;box-sizing:border-box;}
         a.classList.toggle('active', a.getAttribute('href').split('?')[0] === filename);
       });
     },
-    menu: SIDEBAR_MENU
+    menu: SIDEBAR_MENU,
+    menuFor: menuFor
   };
 })();
 /* ── Help & Feedback widget — loads on every page ── */
