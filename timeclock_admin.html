@@ -12382,6 +12382,12 @@ async function saveEntry(id) {
     alert('⚠ Clock-out time must be AFTER clock-in time.');
     return;
   }
+  // An open punch can't start in the future. This is how 7:30 PM got saved for 7:30 AM
+  // (2026-12-30), which made a negative punch and cut 3 hours off the day.
+  if (inVal && !outVal && new Date(inVal) > new Date(Date.now() + 5*60000)) {
+    alert('⚠ That clock-in time hasn\'t happened yet: ' + new Date(inVal).toLocaleString('en-US', { month:'short', day:'numeric', hour:'numeric', minute:'2-digit' }) + '.\n\nCheck AM or PM.');
+    return;
+  }
 
   var inISO = inVal ? new Date(inVal).toISOString() : null;
   var outISO = outVal ? new Date(outVal).toISOString() : null;
@@ -14182,7 +14188,7 @@ document.addEventListener('DOMContentLoaded', function() {
     // Check if clocked in today
     if (TC_W.employee && TC_W.employee.id) {
       var today = new Date().toISOString().split('T')[0];
-      var entries = await tcSb('/rest/v1/time_entries?employee_id=eq.' + TC_W.employee.id + '&clock_out=is.null&clock_in=gte.' + today + 'T00:00:00&select=*');
+      var entries = await tcSb('/rest/v1/time_entries?employee_id=eq.' + TC_W.employee.id + '&clock_out=is.null&clock_in=gte.' + (function(){var d=new Date();d.setHours(0,0,0,0);return d.toISOString();})() + '&select=*');
       if (entries && entries[0]) {
         TC_W.entry = entries[0];
         TC_W.clockedIn = true;
@@ -14253,6 +14259,7 @@ document.addEventListener('DOMContentLoaded', function() {
       // Clock out
       var now = new Date().toISOString();
       var dur = Math.floor((Date.now() - TC_W.clockInTime) / 60000);
+      if (dur < 0) { alert('Your clock-in time is set later than right now. Ask the office to fix the start time, then clock out.'); if (btn) { btn.disabled = false; btn.textContent = 'Clock Out'; } return; }
       await fetch(SB_URL + '/rest/v1/time_entries?id=eq.' + TC_W.entry.id, {
         method: 'PATCH',
         headers: { 'apikey': SB_KEY, 'Authorization': 'Bearer ' + SB_KEY, 'Content-Type': 'application/json' },
