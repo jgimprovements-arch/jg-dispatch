@@ -28,7 +28,7 @@
   var SIDEBAR_MENU = [
     { label: 'My To-Dos',           icon: '✅',  url: 'todos.html',           key: 'todos',           allow: ALL,  main: ALL },
     { label: 'Dispatch',            icon: '📋',  url: 'index.html',           key: 'dispatch',        allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM, 'Estimator', 'Office', 'Admin'] },
-    { label: 'Rebuild Scheduler',   icon: '🔨',  url: 'rebuild.html',         key: 'rebuild',         allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM, 'Estimator', 'Office', 'Admin'] },
+    { label: 'Rebuild Projects',    icon: '🔨',  url: 'rebuild.html',         key: 'rebuild',         allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM, 'Estimator', 'Office', 'Admin'] },
     { label: 'Subcontractors',      icon: '🧰',  url: 'subs.html',            key: 'subs',            allow: [PM, 'Estimator', 'Office', 'Admin'], main: [PM] },
     { label: 'Time Clock / Payroll',icon: '⏱',  url: 'timeclock_admin.html', key: 'timeclock_admin', allow: [PM, 'Payroll', 'Office', 'Admin'], main: [PM, 'Payroll', 'Office', 'Admin'], always: [PM, 'Payroll'] },
     { label: 'Clock In/Out',        icon: '🕐',  url: 'timeclock.html',       key: 'timeclock',       allow: ALL,  main: ['Technician', 'Carpenter', PM, 'Estimator', 'Sales', 'Payroll', 'Office'], always: ALL },
