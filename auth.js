@@ -3,8 +3,9 @@
  * ==========================
  * Single source of truth for authentication across the platform.
  *
- *   1. Google SSO (primary)  — @jg-restoration.com OR any email in employees table
- *   2. Email + Password (fallback via Supabase Auth) — for non-JG emails only
+ *   Google sign-in only — @jg-restoration.com OR any email in employees table.
+ *   (Email + password was removed 2026-12-31: it never creates the verified
+ *   database session that jg-session.js sets up from a Google sign-in.)
  *
  * HOW TO USE:
  *   Just add <script src="auth.js"></script> to any page that has a login box
@@ -12,7 +13,6 @@
  *
  *   - Overrides the existing jgGoogleCb() function with a stricter version
  *     that checks the employees table whitelist
- *   - Injects an email+password form into the login box
  *   - Sets jg_platform_user / jg_platform_exp in localStorage on success
  *     (same keys every page already reads)
  *
@@ -104,107 +104,6 @@
       showErr('Sign-in failed — ' + (e.message || 'please try again'));
     }
   };
-
-  // ── EMAIL + PASSWORD SIGN-IN ──
-  window.jgEmailSignIn = async function(){
-    clearErr();
-    var emailEl = document.getElementById('jg-email-input');
-    var passEl  = document.getElementById('jg-pass-input');
-    var btnEl   = document.getElementById('jg-email-btn');
-    if (!emailEl || !passEl) return;
-
-    var email = (emailEl.value || '').trim().toLowerCase();
-    var pass  = passEl.value || '';
-    if (!email || !pass) { showErr('Enter your email and password.'); return; }
-
-    if (btnEl) { btnEl.textContent = 'Signing in…'; btnEl.disabled = true; }
-
-    try {
-      // Authenticate with Supabase Auth
-      var r = await fetch(SB_URL + '/auth/v1/token?grant_type=password', {
-        method: 'POST',
-        headers: { 'apikey': SB_KEY, 'Content-Type': 'application/json' },
-        body: JSON.stringify({ email: email, password: pass })
-      });
-      var data = await r.json();
-      if (!r.ok || !data.user) {
-        throw new Error(data.error_description || data.msg || 'Invalid email or password');
-      }
-
-      // Gate on employees roster — Supabase Auth gives us a valid login,
-      // but only employees table entries with active=true can actually use the platform
-      var emp = await checkEmployee(email);
-      if (!emp) {
-        throw new Error('Your account is not authorized. Contact the office.');
-      }
-      if (emp.active === false && !emp.pending_approval) {
-        throw new Error('Your account has been disabled. Contact the office.');
-      }
-
-      var user = {
-        name: data.user.user_metadata && data.user.user_metadata.name ? data.user.user_metadata.name : (emp.name || email.split('@')[0]),
-        email: email,
-        picture: '',
-        auth_method: 'email',
-        access_token: data.access_token
-      };
-      setSession(user);
-
-      var ret = new URLSearchParams(window.location.search).get('return');
-      if (ret && ret.indexOf('jgimprovements-arch.github.io') !== -1) {
-        window.location.replace(ret);
-        return;
-      }
-
-      window.location.reload();
-    } catch(err) {
-      showErr(err.message);
-    }
-
-    if (btnEl) { btnEl.textContent = 'Sign In'; btnEl.disabled = false; }
-  };
-
-  // ── INJECT EMAIL FORM INTO LOGIN BOX ──
-  function injectEmailForm(){
-    var box = document.getElementById('jg-login-box');
-    if (!box) return;
-    if (document.getElementById('jg-email-form')) return; // already injected
-
-    var errEl = document.getElementById('jg-login-err');
-
-    var form = document.createElement('div');
-    form.id = 'jg-email-form';
-    form.style.cssText = 'margin-top:16px;padding-top:16px;border-top:1px solid rgba(13,45,94,.12);';
-    form.innerHTML = [
-      '<div style="font-size:11px;color:#6b82a0;margin-bottom:10px;text-transform:uppercase;letter-spacing:.06em;font-weight:600;">— Or sign in with email —</div>',
-      '<input type="email" id="jg-email-input" placeholder="Email address" autocomplete="username" ',
-      '  style="width:100%;padding:10px 12px;border-radius:6px;border:1.5px solid rgba(13,45,94,.15);font-size:13px;margin-bottom:8px;box-sizing:border-box;font-family:inherit;outline:none;">',
-      '<input type="password" id="jg-pass-input" placeholder="Password" autocomplete="current-password" ',
-      '  onkeydown="if(event.key===' + "'Enter'" + ')jgEmailSignIn()" ',
-      '  style="width:100%;padding:10px 12px;border-radius:6px;border:1.5px solid rgba(13,45,94,.15);font-size:13px;margin-bottom:10px;box-sizing:border-box;font-family:inherit;outline:none;">',
-      '<button id="jg-email-btn" onclick="jgEmailSignIn()" ',
-      '  style="width:100%;padding:10px;border-radius:6px;border:none;background:#0d2d5e;color:#fff;font-weight:700;font-size:13px;cursor:pointer;font-family:inherit;">Sign In</button>',
-      '<div style="font-size:10px;color:#a0abbf;margin-top:10px;line-height:1.4;">Email sign-in is for field employees without an @jg-restoration.com account. Ask the office to create your login.</div>'
-    ].join('');
-
-    // Insert before the error element if present, else append
-    if (errEl && errEl.parentNode === box) {
-      box.insertBefore(form, errEl);
-    } else {
-      box.appendChild(form);
-    }
-  }
-
-  // ── MOUNT ──
-  function mount(){
-    injectEmailForm();
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', mount);
-  } else {
-    mount();
-  }
 
   // ── PUBLIC API ──
   window.JGAuth = {

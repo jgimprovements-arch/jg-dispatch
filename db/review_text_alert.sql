@@ -1,0 +1,6 @@
+-- Applied 2026-12-31 as migration review_request_text_alert (full source is in Supabase migrations).
+-- Triggers review_alert_sent (insert) and review_alert_resent (resend_count goes up) on review_requests
+-- call jg_review_alert(), which texts the phone on josh@jg-restoration.com's employee record through the
+-- "Rebuild Text/Email Messages" Zap. Skips voided and demo rows, capped at 30 an hour.
+-- Turn off:  alter table public.review_requests disable trigger review_alert_sent;
+--            alter table public.review_requests disable trigger review_alert_resent;
