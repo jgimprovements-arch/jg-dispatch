@@ -814,15 +814,15 @@ if (!window.supabase || !window.supabase.createClient) {
     <div class="sheet-handle"></div>
     <div class="sheet-title">⭐ Request a Review</div>
     <p style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5;">Text the customer a review link. When they open it, a <b>$25 spiff</b> lands on your timecard — approved once the review is verified.</p>
-    <div class="field-label">Job Number (required)</div>
+    <div class="field-label">Job Name (required)</div>
     <div style="display:flex;gap:8px;">
-      <input type="text" id="rev-job" class="field-input" placeholder="e.g. 3553 or Greil-3553" style="flex:1;margin-top:0;" oninput="clearReviewJob()" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupReviewJob();}">
+      <input type="text" id="rev-job" class="field-input" placeholder="Search Greil or 3553" style="flex:1;margin-top:0;" oninput="clearReviewJob()" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupReviewJob();}">
       <button type="button" onclick="lookupReviewJob()" style="padding:0 18px;background:var(--navy);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;">🔍</button>
     </div>
     <div id="rev-job-results" style="display:none;margin-top:8px;"></div>
     <div id="rev-job-found" style="display:none;font-size:12px;color:#2e7d32;font-weight:700;margin-top:6px;line-height:1.4;"></div>
     <div id="rev-prior" style="display:none;font-size:13px;color:#8a4b00;background:#fff4e5;border:1px solid #f5c98a;border-radius:10px;padding:10px 12px;margin-top:8px;line-height:1.4;"></div>
-    <div class="field-label">Customer Name</div>
+    <div class="field-label">Customer Name (you can change it)</div>
     <input type="text" id="rev-name" class="field-input" placeholder="First & last name">
     <div class="field-label">Customer Phone</div>
     <input type="tel" id="rev-phone" class="field-input" placeholder="(920) 555-1234">
@@ -1490,10 +1490,12 @@ function clearReviewJob(){
   _revFilled={};
   ['rev-job-found','rev-prior'].forEach(function(id){ var e=document.getElementById(id); if(e){ e.style.display='none'; e.textContent=''; } });
 }
-// For a job the search can't find (very old, or Albi is down). The typed number still tracks repeats.
+// For a job the search can't find (very old, or Albi is down). Needs the full job name,
+// like Greil-3553-EXT, not just a number (Josh, 2026-12-31).
+function isFullJobName(v){ return /[a-z]{2,}.*-\s*\d{3,}/i.test(v); }
 function useTypedReviewJob(){
   var v=(document.getElementById('rev-job').value||'').trim();
-  if(!/\d{3,}/.test(v)){ toast('Enter the job number'); return; }
+  if(!isFullJobName(v)){ toast('Enter the full job name, like Greil-3553-EXT'); return; }
   _revProjectId=null; _revAlbiId=null; _revJobId=v; _revJobName=null; _revEmail=null;
   var res=document.getElementById('rev-job-results'); res.style.display='none'; res.innerHTML='';
   var found=document.getElementById('rev-job-found'); found.style.display='block';
@@ -1505,7 +1507,7 @@ async function lookupReviewJob(){
   var res=document.getElementById('rev-job-results'), found=document.getElementById('rev-job-found');
   res.style.display='none'; res.innerHTML=''; found.style.display='none'; found.textContent='';
   clearReviewJob();
-  if(!q){ toast('Enter a job number'); return; }
+  if(!q){ toast('Enter a job name or number'); return; }
   var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,albi_project_id,customer_name,customer_phone,customer_email,market&order=albi_job_number.desc&limit=8');
   // Mitigation jobs live only in Albi. Use the job list the app already loaded, and
   // show them next to rebuild matches so the right one can be picked.
@@ -1516,8 +1518,8 @@ async function lookupReviewJob(){
     return { id:'albi-'+j.id, albi_only:true, albi_project_id:j.albiId||null, albi_job_number:j.name, customer_name:j.custName||'', customer_phone:j.custPhone||'', customer_email:j.custEmail||'', market:j.marketKnown===false?'':j.market }; }));
   if(!rows.length){
     res.style.display='block';
-    res.innerHTML='<div style="font-size:13px;color:var(--text);margin-bottom:8px;">No job found. Check the number and try again.</div>'
-      +(/\d{3,}/.test(q)?'<button type="button" onclick="useTypedReviewJob()" style="width:100%;padding:11px;background:var(--bg);border:1.5px solid var(--border);border-radius:10px;font-size:13px;font-weight:600;color:var(--text);cursor:pointer;font-family:\'DM Sans\',sans-serif;">Use this number anyway</button>':'');
+    res.innerHTML='<div style="font-size:13px;color:var(--text);margin-bottom:8px;">No job found. Check it and try again'+(isFullJobName(q)?'':', or type the full job name, like Greil-3553-EXT')+'.</div>'
+      +(isFullJobName(q)?'<button type="button" onclick="useTypedReviewJob()" style="width:100%;padding:11px;background:var(--bg);border:1.5px solid var(--border);border-radius:10px;font-size:13px;font-weight:600;color:var(--text);cursor:pointer;font-family:\'DM Sans\',sans-serif;">Use this job name anyway</button>':'');
     return;
   }
   if(rows.length===1){ applyReviewJob(rows[0]); return; }
