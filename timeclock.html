@@ -1467,9 +1467,9 @@ async function loadReviewBoard(range){
   if(!Array.isArray(rows)){ el.innerHTML='<div class="empty">Sign out and back in to see this.</div>'; return; }
   if(!rows.length){ el.innerHTML='<div class="empty">No requests '+(range==='month'?'this month':'')+' yet. Send the first one from the Clock tab.</div>'; return; }
   var me=((TC.employee&&TC.employee.name)||'').trim().toLowerCase();
-  el.innerHTML='<div style="display:grid;grid-template-columns:28px 1fr 52px 60px 62px;gap:4px;font-size:12px;color:var(--muted);font-weight:700;padding:6px 0;border-bottom:1px solid var(--border);"><span></span><span>Name</span><span style="text-align:right;">Sent</span><span style="text-align:right;">Opened</span><span style="text-align:right;">Reviews</span></div>'+
+  el.innerHTML='<div style="display:grid;grid-template-columns:22px minmax(0,1fr) 40px 56px 60px;gap:4px;font-size:12px;color:var(--muted);font-weight:700;padding:6px 0;border-bottom:1px solid var(--border);"><span></span><span>Name</span><span style="text-align:right;">Sent</span><span style="text-align:right;">Opened</span><span style="text-align:right;">Reviews</span></div>'+
     rows.map(function(r,i){ var mine=me&&String(r.sender_name||'').trim().toLowerCase()===me;
-      return '<div style="display:grid;grid-template-columns:28px 1fr 52px 60px 62px;gap:4px;align-items:center;font-size:14px;padding:11px 0;border-bottom:1px solid var(--border);'+(mine?'font-weight:700;':'')+'"><span style="color:var(--muted);">'+(i+1)+'</span><span>'+_revEsc(r.sender_name||'JG')+(mine?' (you)':'')+'</span><span style="text-align:right;">'+r.sent+'</span><span style="text-align:right;">'+r.opened+'</span><span style="text-align:right;">'+r.verified+'</span></div>';
+      return '<div style="display:grid;grid-template-columns:22px minmax(0,1fr) 40px 56px 60px;gap:4px;align-items:center;font-size:14px;padding:11px 0;border-bottom:1px solid var(--border);'+(mine?'font-weight:700;':'')+'"><span style="color:var(--muted);">'+(i+1)+'</span><span style="overflow-wrap:anywhere;">'+_revEsc(r.sender_name||'JG')+(mine?' (you)':'')+'</span><span style="text-align:right;">'+r.sent+'</span><span style="text-align:right;">'+r.opened+'</span><span style="text-align:right;">'+r.verified+'</span></div>';
     }).join('');
 }
 function _revE164(p){ var d=(p||'').replace(/\D/g,''); if(d.length===10) return '+1'+d; if(d.length===11&&d[0]==='1') return '+'+d; return (p||'').trim(); }
@@ -2255,11 +2255,16 @@ function startClock() {
 }
 
 // LOAD DATA -
+// Query filter for "today" on the phone's own clock. Using the UTC date rolled the app over
+// to tomorrow at 6 PM. Also keeps a punch that is still open from the last 24 hours.
+function todayEntriesFilter() {
+  var d = new Date(); d.setHours(0,0,0,0);
+  return 'or=(clock_in.gte.' + d.toISOString() + ',and(clock_out.is.null,clock_in.gte.' + new Date(Date.now() - 86400000).toISOString() + '))';
+}
 async function loadAll() {
  // Load today's entries for this employee
-  var today = new Date().toISOString().split('T')[0];
   if (TC.employee && TC.employee.id) {
-    var entries = await sb('/rest/v1/time_entries?employee_id=eq.' + TC.employee.id + '&clock_in=gte.' + today + 'T00:00:00&order=clock_in.asc&select=*');
+    var entries = await sb('/rest/v1/time_entries?employee_id=eq.' + TC.employee.id + '&' + todayEntriesFilter() + '&order=clock_in.asc&select=*');
     TC.entries = entries || [];
   // Check if currently clocked in
     var active = TC.entries.find(function(e){ return !e.clock_out; });
@@ -3180,6 +3185,11 @@ async function clockOut() {
   var loc = await getLocation();
   var now = new Date().toISOString();
   var duration = Math.floor((Date.now() - TC.clockInTime) / 60000);
+  if (duration < 0) {
+    btn.style.opacity = '1'; btn.style.pointerEvents = 'auto';
+    alert('Your clock-in time is set later than right now. Ask the office to fix the start time, then clock out.');
+    return;
+  }
 
   await fetch(SB_URL + '/rest/v1/time_entries?id=eq.' + TC.activeEntry.id, {
     method: 'PATCH',
@@ -4586,6 +4596,7 @@ async function submitSwitchJob() {
   var loc = await getLocation();
   var now = new Date().toISOString();
   var duration = Math.floor((Date.now() - TC.clockInTime) / 60000);
+  if (duration < 0) { alert('Your clock-in time is set later than right now. Ask the office to fix the start time first.'); if (btn) { btn.textContent = 'Switch Job'; btn.disabled = false; } return; }
   var prevJobName = TC.selectedJobName || TC.selectedJobId;
 
   // 1. Close current entry — AWAIT and CHECK SUCCESS before opening new one.
@@ -5045,13 +5056,12 @@ async function loadTeamData() {
   var fmtDur  = function(mins){ return Math.floor(mins/60)+'h '+(mins%60)+'m'; };
   var colors  = ['#1565c0','#2e7d32','#e65100','#6a1b9a','#00838f','#c62828','#4527a0'];
   var colorFor = function(n){ var h=0; for(var i=0;i<(n||'').length;i++) h+=n.charCodeAt(i); return colors[h%colors.length]; };
-  var today   = new Date().toISOString().split('T')[0];
   var activeEl = document.getElementById('team-active-list');
   var todayEl  = document.getElementById('team-today-list');
   if (activeEl) activeEl.innerHTML = '<div class="empty">Loading...</div>';
   if (todayEl)  todayEl.innerHTML  = '<div class="empty">Loading...</div>';
   try {
-    var entries = await sb('/rest/v1/time_entries?clock_in=gte.'+today+'T00:00:00&order=clock_in.asc&select=*') || [];
+    var entries = await sb('/rest/v1/time_entries?'+todayEntriesFilter()+'&order=clock_in.asc&select=*') || [];
     var active  = entries.filter(function(e){ return !e.clock_out; });
     // Clocked in now
     if (!active.length) {
