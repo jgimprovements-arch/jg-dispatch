@@ -814,9 +814,9 @@ if (!window.supabase || !window.supabase.createClient) {
     <div class="sheet-handle"></div>
     <div class="sheet-title">⭐ Request a Review</div>
     <p style="font-size:12px;color:var(--muted);margin-bottom:6px;line-height:1.5;">Text the customer a review link. When they open it, a <b>$25 spiff</b> lands on your timecard — approved once the review is verified.</p>
-    <div class="field-label">Job Number</div>
+    <div class="field-label">Job Number (required)</div>
     <div style="display:flex;gap:8px;">
-      <input type="text" id="rev-job" class="field-input" placeholder="e.g. 3553 or Greil-3553" style="flex:1;margin-top:0;" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupReviewJob();}">
+      <input type="text" id="rev-job" class="field-input" placeholder="e.g. 3553 or Greil-3553" style="flex:1;margin-top:0;" oninput="clearReviewJob()" onkeydown="if(event.key==='Enter'){event.preventDefault();lookupReviewJob();}">
       <button type="button" onclick="lookupReviewJob()" style="padding:0 18px;background:var(--navy);color:#fff;border:none;border-radius:12px;font-size:16px;font-weight:700;cursor:pointer;">🔍</button>
     </div>
     <div id="rev-job-results" style="display:none;margin-top:8px;"></div>
@@ -1479,19 +1479,47 @@ function setReviewLoc(loc){
   if(a){ a.style.background=_revLoc==='appleton'?'var(--orange)':'transparent'; a.style.color=_revLoc==='appleton'?'#fff':'var(--text)'; }
   if(s){ s.style.background=_revLoc==='stevens_point'?'var(--orange)':'transparent'; s.style.color=_revLoc==='stevens_point'?'#fff':'var(--text)'; }
 }
+var _revFilled={};   // what the job lookup put in the name and phone boxes
+function techReviewLoc(){ return /stevens|point/i.test((TC.employee&&TC.employee.market)||'') ? 'stevens_point' : 'appleton'; }
+// Editing the job box drops the job that was picked, so a request can't go out under the old one.
+function clearReviewJob(){
+  if(!_revJobId) return;
+  _revProjectId=null; _revJobId=null; _revJobName=null; _revAlbiId=null; _revEmail=null;
+  // Take out the old customer too, unless the tech typed over it.
+  Object.keys(_revFilled).forEach(function(id){ var e=document.getElementById(id); if(e && e.value===_revFilled[id]) e.value=''; });
+  _revFilled={};
+  ['rev-job-found','rev-prior'].forEach(function(id){ var e=document.getElementById(id); if(e){ e.style.display='none'; e.textContent=''; } });
+}
+// For a job the search can't find (very old, or Albi is down). The typed number still tracks repeats.
+function useTypedReviewJob(){
+  var v=(document.getElementById('rev-job').value||'').trim();
+  if(!/\d{3,}/.test(v)){ toast('Enter the job number'); return; }
+  _revProjectId=null; _revAlbiId=null; _revJobId=v; _revJobName=null; _revEmail=null;
+  var res=document.getElementById('rev-job-results'); res.style.display='none'; res.innerHTML='';
+  var found=document.getElementById('rev-job-found'); found.style.display='block';
+  found.textContent='Using job '+v+'. Enter the customer’s name and phone, and check the location.';
+  showPriorReviews(null,v);
+}
 async function lookupReviewJob(){
   var q=(document.getElementById('rev-job').value||'').trim();
   var res=document.getElementById('rev-job-results'), found=document.getElementById('rev-job-found');
   res.style.display='none'; res.innerHTML=''; found.style.display='none'; found.textContent='';
+  clearReviewJob();
   if(!q){ toast('Enter a job number'); return; }
   var rows=await sb('/rest/v1/rebuild_projects?albi_job_number=ilike.*'+encodeURIComponent(q)+'*&select=id,albi_job_number,albi_project_id,customer_name,customer_phone,customer_email,market&order=albi_job_number.desc&limit=8');
-  if(!rows||!rows.length){
-    // Mitigation jobs live only in Albi. Use the job list the app already loaded.
-    var ql=q.toLowerCase();
-    rows=(TC.jobs||[]).filter(function(j){ return String(j.name||'').toLowerCase().indexOf(ql)!==-1; }).slice(0,8).map(function(j){
-      return { id:'albi-'+j.id, albi_only:true, albi_project_id:j.albiId||null, albi_job_number:j.name, customer_name:j.custName||'', customer_phone:j.custPhone||'', customer_email:j.custEmail||'', market:j.market }; });
+  // Mitigation jobs live only in Albi. Use the job list the app already loaded, and
+  // show them next to rebuild matches so the right one can be picked.
+  var ql=q.toLowerCase(), have={};
+  rows=rows||[];
+  rows.forEach(function(r){ have[String(r.albi_job_number||'').toLowerCase()]=1; });
+  rows=rows.concat((TC.jobs||[]).filter(function(j){ var n=String(j.name||'').toLowerCase(); return n.indexOf(ql)!==-1 && !have[n]; }).slice(0,8).map(function(j){
+    return { id:'albi-'+j.id, albi_only:true, albi_project_id:j.albiId||null, albi_job_number:j.name, customer_name:j.custName||'', customer_phone:j.custPhone||'', customer_email:j.custEmail||'', market:j.marketKnown===false?'':j.market }; }));
+  if(!rows.length){
+    res.style.display='block';
+    res.innerHTML='<div style="font-size:13px;color:var(--text);margin-bottom:8px;">No job found. Check the number and try again.</div>'
+      +(/\d{3,}/.test(q)?'<button type="button" onclick="useTypedReviewJob()" style="width:100%;padding:11px;background:var(--bg);border:1.5px solid var(--border);border-radius:10px;font-size:13px;font-weight:600;color:var(--text);cursor:pointer;font-family:\'DM Sans\',sans-serif;">Use this number anyway</button>':'');
+    return;
   }
-  if(!rows||!rows.length){ toast('No project found for "'+q+'" — enter details manually'); return; }
   if(rows.length===1){ applyReviewJob(rows[0]); return; }
   window._revLookupRows=rows;
   res.style.display='block';
@@ -1504,22 +1532,24 @@ function applyReviewJob(r){
   _revProjectId=r.albi_only?null:(r.id||null); _revAlbiId=r.albi_project_id?String(r.albi_project_id):null; _revJobId=r.albi_job_number||null; _revJobName=r.customer_name||null; _revEmail=r.customer_email||null;
   document.getElementById('rev-name').value=r.customer_name||'';
   document.getElementById('rev-phone').value=r.customer_phone||'';
-  setReviewLoc(/stevens|point/i.test(r.market||'')?'stevens_point':'appleton');
+  _revFilled={ 'rev-name':r.customer_name||'', 'rev-phone':r.customer_phone||'' };
+  // No location on the job: stay on the tech's own.
+  setReviewLoc(!r.market ? techReviewLoc() : /stevens|point/i.test(r.market) ? 'stevens_point' : 'appleton');
   var res=document.getElementById('rev-job-results'); res.style.display='none'; res.innerHTML='';
   var found=document.getElementById('rev-job-found'); found.style.display='block';
   found.textContent='✓ '+(r.albi_job_number||'')+' — '+(r.customer_name||'customer')+' loaded. Edit below if needed.';
   if(r.albi_only && !r.customer_phone) found.textContent='✓ '+(r.albi_job_number||'')+' found in Albi. Enter the customer’s name and phone.';
+  if(!r.market) found.textContent+=' This job has no location in Albi, so check it below.';
   showPriorReviews(_revProjectId,_revJobId);
 }
 function openReviewSheet(){
   var n=document.getElementById('rev-name'), p=document.getElementById('rev-phone'), jb=document.getElementById('rev-job');
-  if(n) n.value=''; if(p) p.value=''; if(jb) jb.value='';
+  if(n) n.value=''; if(p) p.value=''; if(jb) jb.value=''; _revFilled={};
   var rr=document.getElementById('rev-job-results'); if(rr){ rr.style.display='none'; rr.innerHTML=''; }
   var rf=document.getElementById('rev-job-found'); if(rf){ rf.style.display='none'; rf.textContent=''; }
   _revProjectId=null; _revJobId=null; _revJobName=null; _revAlbiId=null; _revEmail=null;
   var rp=document.getElementById('rev-prior'); if(rp){ rp.style.display='none'; rp.textContent=''; }
-  var mk = /stevens|point/i.test((TC.employee&&TC.employee.market)||'') ? 'stevens_point' : 'appleton';
-  setReviewLoc(mk);
+  setReviewLoc(techReviewLoc());
   var sb2=document.getElementById('rev-send'); if(sb2){ sb2.disabled=false; sb2.textContent='Send Review Request'; }
   document.getElementById('review-sheet').classList.add('open');
 }
@@ -1527,6 +1557,11 @@ function closeReviewSheet(){ var o=document.getElementById('review-sheet'); if(o
 async function submitReviewRequest(){
   var name=(document.getElementById('rev-name').value||'').trim();
   var phone=(document.getElementById('rev-phone').value||'').trim();
+  if(!_revJobId){
+    if((document.getElementById('rev-job').value||'').trim()){ await lookupReviewJob(); if(!_revJobId) toast('Pick the job first'); else toast('Job found. Check it, then tap Send again.'); }
+    else { toast('Look up the job first'); document.getElementById('rev-job').focus(); }
+    return;
+  }
   if(!phone){ toast('Enter the customer phone'); return; }
   var btn=document.getElementById('rev-send'); btn.disabled=true; btn.textContent='Sending…';
   var token=((self.crypto&&crypto.randomUUID)?crypto.randomUUID().replace(/-/g,''):(Date.now().toString(36)+Math.random().toString(36).slice(2))).slice(0,24);
@@ -2313,7 +2348,7 @@ async function loadJobs() {
         var loc = (p.location || p.locationId || '').toString().toLowerCase();
         var market = (loc.includes('stevens') || loc.includes('point')) ? 'Stevens Point' : 'Appleton';
         var created = p.createdAt || p.createdDate || p.created_at || '';
-        jobMap[jid] = { id: jid, albiId: String(p.id || p.projectId || ''), name: name, market: market, createdAt: created, custName: p.customerName || '', custPhone: p.customerPhoneNumber || '', custEmail: p.customerEmail || '' };
+        jobMap[jid] = { id: jid, albiId: String(p.id || p.projectId || ''), name: name, market: market, marketKnown: /stevens|point|appleton/.test(loc), createdAt: created, custName: p.customerName || '', custPhone: p.customerPhoneNumber || '', custEmail: p.customerEmail || '' };
         jobs.push(jobMap[jid]);
       });
       hasMore = items.length === 50;
