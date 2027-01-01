@@ -200,6 +200,22 @@ body{padding-left:48px;box-sizing:border-box;}
     }
   }
 
+  // ── SOCIAL POST WARNINGS ── admins only. A red note on every page while a Google or Facebook post needs fixing.
+  function showWarnings() {
+    var p = profile(); if (!p || p.roles.indexOf('Admin') === -1 || !localStorage.getItem('jg_sb_session') || currentFilename() === 'showcase.html') return;
+    fetch(SB + 'showcase_alerts?select=id,title,kind&cleared_at=is.null&kind=neq.off&order=opened_at.desc', { headers: { apikey: KEY, Authorization: 'Bearer ' + KEY } }).then(function (r) { return r.ok ? r.json() : []; }).then(function (l) {
+      var seen = l.map(function (x) { return x.id; }).join();
+      if (!l.length || document.getElementById('jg-warn') || sessionStorage.getItem('jg_warn_hidden') === seen) return;
+      var box = document.createElement('div'), a = document.createElement('a'), x = document.createElement('button'); box.id = 'jg-warn'; box.setAttribute('role', 'alert');
+      box.style.cssText = "position:fixed;left:60px;bottom:14px;z-index:95;max-width:min(520px,calc(100vw - 150px));display:flex;gap:4px;align-items:flex-start;background:#a32020;color:#fff;border-radius:10px;box-shadow:0 4px 18px rgba(0,0,0,.3);font:600 15px/1.4 'DM Sans',system-ui,sans-serif";
+      a.href = 'showcase.html#calendar'; a.style.cssText = 'color:#fff;padding:12px 0 12px 16px;text-decoration:underline';
+      a.textContent = (/post|missed/.test(l[0].kind) ? "A post didn't go out: " : 'Social calendar: ') + l[0].title + (l.length > 1 ? ', and ' + (l.length - 1) + ' more' : '') + '. Open the calendar to fix it.';
+      x.type = 'button'; x.textContent = '×'; x.setAttribute('aria-label', 'Hide for now'); x.style.cssText = 'min-width:44px;min-height:44px;border:0;background:none;color:#fff;font-size:22px;cursor:pointer';
+      x.onclick = function () { sessionStorage.setItem('jg_warn_hidden', seen); box.remove(); };
+      box.appendChild(a); box.appendChild(x); document.body.appendChild(box);
+    }).catch(function () {});
+  }
+
   // ── INIT ──
   function init() {
     injectSidebar();
@@ -207,6 +223,7 @@ body{padding-left:48px;box-sizing:border-box;}
     refreshProfile();
     setTimeout(tryPopulateUser, 500);
     setTimeout(tryPopulateUser, 1500);
+    setTimeout(showWarnings, 2000);
     window.addEventListener('storage', function(e) {
       if (e.key === 'jg_platform_user') { tryPopulateUser(); refreshProfile(); }
     });

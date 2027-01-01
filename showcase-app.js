@@ -43,7 +43,7 @@
     if (need.length) out.push({ ok: false, stops: true, text: 'Still needs ' + need.join(', ') + '.' });
     if (d.month && dateLabel(d, place) === String(d.year)) out.push({ ok: true, text: d.service === 'fire' ? 'Fires show the year only, because the month can point to one family.' : 'Only the year shows, because we do few jobs there.' });
     if (!(d.photos || []).length) out.push({ ok: false, text: 'No photos yet. It can go live without them, but photos do most of the selling.' });
-    else out.push({ ok: false, look: true, text: 'Look at each photo: no faces, house numbers, mail, licence plates or family pictures.' });
+    else out.push({ ok: false, look: true, text: 'Look at each photo: no faces, house numbers, mail, licence plates or family pictures.' + (d.auto_social && !d.no_social ? ' This job can also go on Google and Facebook with no other check.' : '') });
     return out;
   }
   function draftPost(d, places) {
@@ -110,7 +110,7 @@
     var whoOf = function (d) { return d.customer || (d.job_ref ? 'Name not loaded' : 'No Albi match'); };
     var jobOf = function (d) { return d.job_ref ? (/^\d+$/.test(d.job_ref) ? 'Job ' : '') + d.job_ref : ''; };
     var fullOf = function (d) { return [whoOf(d), jobOf(d), d.job_check ? 'Check match' : ''].filter(Boolean).join(', '); };
-    var blank = function () { var n = new Date(); return { id: null, status: 'draft', service: '', place_id: '', year: n.getFullYear(), month: n.getMonth() + 1, notes: '', body: '', photos: [], review_text: '', review_stars: null, post: '', sensitive: false, job_ref: '', customer: '', job_check: false, property: 'home', featured: false, reply_text: '', hold_reason: null }; };
+    var blank = function () { var n = new Date(); return { id: null, status: 'draft', service: '', place_id: '', year: n.getFullYear(), month: n.getMonth() + 1, notes: '', body: '', photos: [], review_text: '', review_stars: null, post: '', sensitive: false, no_social: false, job_ref: '', customer: '', job_check: false, property: 'home', featured: false, reply_text: '', hold_reason: null }; };
     var V = { tab: 'draft', find: '', max: 30 };
     var TABS = [['new', 'New from Albi'], ['draft', 'Ready'], ['hold', 'To decide'], ['live', 'On the map'], ['reviews', 'Reviews'], ['skip', 'Skipped']].filter(function (t) { return (t[0] !== 'new' || io.backlog) && (t[0] !== 'reviews' || io.reviews); });
     var tabOf = function (d) { return d.status === 'live' ? 'live' : d.archived ? 'skip' : d.hold_reason ? 'hold' : 'draft'; };
@@ -148,13 +148,14 @@
         '<div class="sc-row"><label style="grid-column:1/-1">Customer review, if there is one<textarea id="sc-review" maxlength="4000" style="min-height:72px"></textarea><span class="hint">Paste the words from Google. Leave the name out.</span></label>' +
         '<label style="grid-column:1/-1">Our reply<textarea id="sc-reply" maxlength="2000" style="min-height:72px"></textarea></label>' +
         '<label>Stars<select id="sc-stars"><option value="">Not given</option><option>5</option><option>4</option><option>3</option></select></label></div>' +
-        '<label>Social post<textarea id="sc-post" maxlength="1400"></textarea><span class="hint">Written from the text above. It waits on the Social calendar until someone approves it.</span></label>' +
+        '<label>Social post<textarea id="sc-post" maxlength="1400"></textarea><span class="hint">Written from the text above. It goes on the Social calendar when you publish.</span></label>' +
+        '<label class="tick"><input type="checkbox" id="sc-nosocial"><span>Keep this job off social media. It still shows on the map.</span></label>' +
         '<label class="tick"><input type="checkbox" id="sc-featured"><span>Feature this job. Featured jobs show first.</span></label>' +
         '<label class="tick"><input type="checkbox" id="sc-sensitive"><span>This was a sensitive job, such as a death or hoarding. Keep it off the map.</span></label>' +
         '<h3>Before it goes live</h3><ul class="sc-checks" id="sc-checks"></ul>' +
         '<div class="sc-acts"><button type="button" class="sc-btn go" id="sc-pub">Publish to the map</button><button type="button" class="sc-btn" id="sc-save">Save draft</button><button type="button" class="sc-btn" id="sc-off">Take off the map</button><button type="button" class="sc-btn" id="sc-del">Delete draft</button></div>' +
         '<p class="sc-note" id="sc-note" role="status"></p></form><section class="sc-see"><h3>What visitors see</h3><div id="sc-card"></div></section></div>';
-      var map = { service: 'service', place: 'place_id', month: 'month', year: 'year', notes: 'notes', body: 'body', review: 'review_text', stars: 'review_stars', post: 'post', sensitive: 'sensitive', featured: 'featured', property: 'property', reply: 'reply_text' };
+      var map = { service: 'service', place: 'place_id', month: 'month', year: 'year', notes: 'notes', body: 'body', review: 'review_text', stars: 'review_stars', post: 'post', sensitive: 'sensitive', nosocial: 'no_social', featured: 'featured', property: 'property', reply: 'reply_text' };
       Object.keys(map).forEach(function (k) {
         $('#sc-' + k).addEventListener('input', function () {
           var v = this.type === 'checkbox' ? this.checked : /month|year|stars/.test(k) ? Number(this.value) || null : this.value;
@@ -175,7 +176,7 @@
       drop.addEventListener('dragleave', function () { drop.classList.remove('over'); });
       drop.addEventListener('drop', function (e) { e.preventDefault(); drop.classList.remove('over'); addPhotos(e.dataTransfer.files); });
       $('#sc-save').onclick = function () { run('Saving…', function () { return save().then(function () { return S.cur.status === 'live' ? 'Saved. Publish again to update the map.' : 'Draft saved.'; }); }); };
-      $('#sc-pub').onclick = function () { run('Publishing…', function () { return save().then(function () { return io.publish(S.cur); }).then(function (d) { put(d); tidy(); return io.publishedNote; }); }); };
+      $('#sc-pub').onclick = function () { run('Publishing…', function () { return save().then(function () { return io.publish(S.cur); }).then(function (d) { put(d); tidy(); return typeof io.publishedNote === 'function' ? io.publishedNote(d) : io.publishedNote; }); }); };
       $('#sc-off').onclick = function () { run('Taking it off…', function () { return io.unpublish(S.cur).then(function (d) { put(d); return 'It is off the map and back in drafts.'; }); }); };
       box.addEventListener('paste', function (e) { var f = e.clipboardData && e.clipboardData.files; if (f && f.length && !$('form').hidden) { e.preventDefault(); addPhotos(f); } });
       var sure = false;
@@ -311,7 +312,7 @@
     function fill() {
       var d = S.cur;
       [['service', d.service], ['place', d.place_id], ['month', d.month], ['year', d.year], ['notes', d.notes], ['body', d.body], ['review', d.review_text], ['stars', d.review_stars], ['reply', d.reply_text], ['property', d.property || 'home']].forEach(function (p) { $('#sc-' + p[0]).value = p[1] || ''; });
-      $('#sc-sensitive').checked = !!d.sensitive; $('#sc-featured').checked = !!d.featured; if (io.findJobs) $('#sc-find').value = d.job_ref || '';
+      $('#sc-sensitive').checked = !!d.sensitive; $('#sc-nosocial').checked = !!d.no_social; $('#sc-featured').checked = !!d.featured; if (io.findJobs) $('#sc-find').value = d.job_ref || '';
       $('#sc-town').hidden = true; photos(); from(); refresh();
     }
     // Photos kept back in the photo check. Staff can look and put one on the job.
@@ -341,7 +342,7 @@
       $('#sc-hold').style.display = d.hold_reason ? '' : 'none';
       if (d.hold_reason) $('#sc-clear').onclick = function () { d.hold_reason = null; S.dirty = true; V.tab = 'draft'; run('Saving…', function () { return save().then(function () { return 'Moved to Ready. Read it over, then publish.'; }); }); };
       $('#sc-title').innerHTML = (d.id || d.job_ref ? '<span>' + esc(whoOf(d)) + '</span>' + (d.job_ref ? '<small class="job">' + esc(jobOf(d)) + (d.job_check ? ' <b class="chk">Check match</b>' : '') + '</small>' : '') : '') + '<small>' + esc([title(d), d.id ? d.year : '', d.status === 'live' ? 'on the map' : ''].filter(Boolean).join(', ')) + '</small>';
-      var c = check(d, S.places), stop = c.some(function (x) { return x.stops && !x.ok; });
+      var c = check(Object.assign({ auto_social: io.autoOn && io.autoOn() }, d), S.places), stop = c.some(function (x) { return x.stops && !x.ok; });
       $('#sc-checks').innerHTML = c.map(function (x) { return '<li><span class="' + (x.ok ? 'y' : x.stops ? 'n' : 'l') + '" aria-hidden="true">' + (x.ok ? '✓' : x.stops ? '✕' : '!') + '</span><span>' + esc(x.text) + '</span></li>'; }).join('') + (S.canPublish ? '' : '<li><span class="n">✕</span><span>Your role can save drafts. Office, sales, project managers and admins publish.</span></li>');
       $('#sc-pub').disabled = stop || S.busy || !S.canPublish; $('#sc-pub').textContent = d.status === 'live' ? 'Update the map' : 'Publish to the map';
       $('#sc-save').disabled = $('#sc-write').disabled = $('#sc-del').disabled = $('#sc-off').disabled = S.busy;

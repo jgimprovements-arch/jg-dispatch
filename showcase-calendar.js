@@ -1,5 +1,5 @@
 /**
- * JG Platform - Social calendar  (showcase-calendar.js v2)
+ * JG Platform - Social calendar  (showcase-calendar.js v3)
  * Plans two posts a week for Google and Facebook from jobs already on the map. Staff only.
  * Needs jg-map.js and showcase-app.js first. The page passes in an adapter. The sending itself runs on the server.
  */
@@ -17,6 +17,7 @@
   var iso = function (d) { return utc(d).getUTCDay() || 7; };
 
   var CSS = '.scc{display:grid;gap:16px}.scc .state{display:flex;flex-wrap:wrap;gap:10px 16px;align-items:center;justify-content:space-between;padding:14px 16px;border-radius:10px;background:#fff3e6;border:1px solid #f0b98a}.scc .state.on{background:#eaf5ee;border-color:#9ccbaf}.scc .state p{margin:0}.scc .state small{display:block;font-size:14px;color:#52657a}' +
+    '.scc .two{display:grid;gap:12px;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr))}.scc .state h3{margin:0 0 2px;font-size:15px;color:#52657a;font-weight:600}.scc .state>div{flex:1 1 220px}.scc .warn{display:grid;gap:8px;padding:14px 16px;border-radius:10px;background:#fdecec;border:2px solid #a32020}.scc .warn h3{margin:0;color:#a32020}.scc .warn p{margin:0}.scc .warn .sc-acts{margin:0}' +
     '.scc .bar{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.scc .bar h2{flex:1 1 auto}.scc .sq{width:44px;padding:0}' +
     '.scc .wide{display:grid;gap:20px;grid-template-columns:minmax(0,1fr)}' +
     '.scc .grid{display:grid;grid-template-columns:repeat(7,minmax(0,1fr));border:1px solid var(--line);border-radius:10px;overflow:hidden;background:var(--line);gap:1px}' +
@@ -35,7 +36,7 @@
     '@media(max-width:899px){.scc .grid{grid-template-columns:minmax(0,1fr)}.scc .dow,.scc .day.empty{display:none}.scc .day{min-height:0;padding:10px}.scc .num i{display:inline}.scc .chip{grid-template-columns:84px minmax(0,1fr);align-items:start}.scc .chip img{height:64px}.scc .side{order:-1}}';
 
   function start(host, io) {
-    var S = { posts: [], sends: [], jobs: [], set: null, can: true, admin: false, month: '', cur: null, view: '', find: '', max: 20, day: '' };
+    var S = { posts: [], sends: [], jobs: [], alerts: [], set: null, can: true, admin: false, month: '', cur: null, view: '', find: '', max: 20, day: '' };
     host.innerHTML = '<style>' + CSS + '</style><div class="sc scc"><p class="sc-note">Loading the calendar…</p></div>';
     var box = host.querySelector('.scc'), $ = function (q) { return box.querySelector(q); }, all = function (q) { return Array.prototype.slice.call(box.querySelectorAll(q)); };
     var jobOf = function (p) { return S.jobs.filter(function (j) { return j.id === p.story_id; })[0]; };
@@ -47,8 +48,8 @@
     var sent = function (p) { return S.sends.filter(function (x) { return x.post_id === p.id && x.status !== 'retried'; }); };
     // What the chip says. "Missed" is a planned post whose time passed while posting was off.
     var state = function (p) {
-      if (p.status === 'scheduled') return Date.parse(p.send_at) < Date.now() - 6e5 ? ['missed', 'Missed'] : ['waiting', 'Waiting'];
-      return { sending: ['waiting', 'Going out now'], sent: ['sent', 'Sent'], partly: ['partly', 'One place failed'], failed: ['failed', 'Failed'], waiting: ['approve', 'Needs approval'], skipped: ['skip', 'Skipped'] }[p.status] || ['waiting', p.status];
+      if (p.status === 'scheduled') return Date.parse(p.send_at) < Date.now() - 6e5 ? ['missed', 'Missed'] : ['waiting', p.auto ? 'Planned automatically' : 'Planned'];
+      return { sending: ['waiting', 'Going out now'], sent: ['sent', 'Sent'], partly: ['partly', 'One place failed'], failed: ['failed', 'Failed'], waiting: ['approve', p.hold_note ? 'Needs a look' : 'Needs approval'], skipped: ['skip', 'Skipped'] }[p.status] || ['waiting', p.status];
     };
     var places = function (p) { return [p.to_google && 'Google', p.to_facebook && 'Facebook'].filter(Boolean).join(' and '); };
     var taken = function (d) { return S.posts.some(function (p) { return planned(p) && dayOf(p.send_at) === d; }); };
@@ -59,16 +60,20 @@
     var used = function (j) { var span = S.set.repeat_months * 30.4 * 864e5; return S.posts.some(function (p) { return p.story_id === j.id && (p.status === 'waiting' || planned(p) && Math.abs(Date.parse(p.send_at) - Date.now()) < span); }); };
 
     function load() {
-      return Promise.all([io.posts(), io.sends(), io.settings(), io.jobs(), io.me()]).then(function (r) {
-        S.posts = r[0]; S.sends = r[1]; S.set = r[2]; S.jobs = r[3]; S.can = r[4].canPublish !== false; S.admin = !!r[4].admin;
+      return Promise.all([io.posts(), io.sends(), io.settings(), io.jobs(), io.me(), io.alerts ? io.alerts() : []]).then(function (r) {
+        S.alerts = r[5]; S.posts = r[0]; S.sends = r[1]; S.set = r[2]; S.jobs = r[3]; S.can = r[4].canPublish !== false; S.admin = !!r[4].admin;
         if (!S.month) S.month = (S.set.start_on > today() ? S.set.start_on : today()).slice(0, 7);
       });
     }
     function draw() {
       var s = S.set, list = s.days.map(function (d) { return DAYS[d % 7]; }), when = list.slice(0, -1).join(', ') + (list.length > 1 ? ' and ' : '') + list[list.length - 1];
-      var ready = ['Google is connected.', s.facebook_ready ? 'Facebook is connected.' : 'Facebook still needs connecting.']; if (!s.google_ready) ready[0] = 'Google still needs connecting.';
-      box.innerHTML = '<div class="state' + (s.sending ? ' on' : '') + '"><p><b>' + (s.sending ? 'Posting is on.' : 'Posting is off. Nothing goes out yet.') + '</b><small>' + esc(ready.join(' ')) + '</small></p>' +
-        (s.sending ? '<button type="button" class="sc-btn" id="c-switch">Stop all posts</button>' : S.admin ? '<button type="button" class="sc-btn" id="c-switch">Turn posting on</button>' : '') + '</div>' +
+      var pages = (s.pages || []).map(function (g) { return g.name; }), ready = [s.google_ready ? 'Google is connected.' : 'Google still needs connecting.', s.facebook_ready ? (pages.length > 1 ? 'Both Facebook pages are connected.' : 'Facebook is connected.') : 'Facebook still needs connecting.'];
+      if (s.login_at) ready.push('Logins last tested ' + say(dayOf(s.login_at)) + '.');
+      // Two switches, kept apart: one fills the calendar, the other sends what is on it.
+      box.innerHTML = warnings() + '<div class="two"><div class="state' + (s.auto_on ? ' on' : '') + '"><div><h3>Automatic scheduling</h3><p><b>' + (s.auto_on ? 'On. Jobs on the map get a day with no approval.' : 'Off. A person approves each post.') + '</b><small>' + (s.auto_on ? 'New jobs first, then older ones. About two weeks are kept full.' : 'Planned posts stay on the calendar.') + '</small></p></div>' +
+        (s.auto_on ? S.can ? '<button type="button" class="sc-btn" id="c-auto">Turn off automatic scheduling</button>' : '' : S.admin ? '<button type="button" class="sc-btn" id="c-auto">Turn on automatic scheduling</button>' : '') + '</div>' +
+        '<div class="state' + (s.sending ? ' on' : '') + '"><div><h3>Sending the posts</h3><p><b>' + (s.sending ? 'On. Planned posts go out to Google and Facebook.' : 'Off. Nothing goes out yet.') + '</b><small>' + esc(ready.join(' ')) + '</small></p></div>' +
+        (s.sending ? S.can ? '<button type="button" class="sc-btn" id="c-switch">Stop all posts</button>' : '' : S.admin ? '<button type="button" class="sc-btn" id="c-switch">Turn posting on</button>' : '') + '</div></div>' +
         '<div class="bar"><button type="button" class="sc-btn" id="c-today">Today</button><button type="button" class="sc-btn sq" id="c-prev" aria-label="Earlier month">‹</button><button type="button" class="sc-btn sq" id="c-next" aria-label="Later month">›</button><h2>' + MONTHS[+S.month.slice(5) - 1] + ' ' + S.month.slice(0, 4) + '</h2>' +
         '<button type="button" class="sc-btn" id="c-set">' + esc(when + ' at ' + clock(s.at_time)) + '</button><button type="button" class="sc-btn go" id="c-add">Add a job</button></div>' +
         '<p class="sc-note" id="c-note" role="status"></p><div class="wide"><div class="grid" id="c-grid"></div><div class="side" id="c-side"></div></div>';
@@ -81,7 +86,22 @@
         var b = this; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = s.sending ? 'Press again to stop' : 'Press again to start posting'; return; }
         run('Saving…', function () { return io.turn(!s.sending).then(function () { return s.sending ? 'Posting is off. Planned posts stay on the calendar.' : 'Posting is on.'; }); });
       };
+      if ($('#c-auto')) $('#c-auto').onclick = function () {
+        run('Saving…', function () { return io.auto(!s.auto_on).then(function () { return s.auto_on ? 'Automatic scheduling is off. What is planned stays planned.' : 'Automatic scheduling is on.' + (s.sending ? '' : ' Posting is still off, so nothing goes out.'); }); });
+      };
+      all('[data-see]').forEach(function (b) { b.onclick = function () { var p = S.posts.filter(function (x) { return x.id === b.dataset.see; })[0]; if (p && p.send_at) S.month = dayOf(p.send_at).slice(0, 7); open_(b.dataset.see); }; });
+      if ($('#c-test')) $('#c-test').onclick = function () { run('Asking Google and Facebook…', function () { return io.test().then(function () { return 'The test is running. Reload the page in a minute to see the result.'; }); }); };
       grid(); side();
+    }
+    // What went wrong, why, and what to do. A notice goes away by itself once the problem is fixed.
+    function warnings() {
+      var l = S.alerts.slice(), s = S.set, tests = false;
+      if (s.last_run && Date.now() - Date.parse(s.last_run) > 12e5) l.unshift({ title: 'The posting job has stopped', why: 'The server last looked at this calendar on ' + say(dayOf(s.last_run)) + ' at ' + new Date(s.last_run).toLocaleTimeString('en-US', { timeZone: TZ, hour: 'numeric', minute: '2-digit' }) + '. It should look every five minutes, so posts won\'t go out.', todo: 'Show this to Claude.' });
+      return l.map(function (a) {
+        var test = a.kind === 'login' || a.kind === 'check', seen = a.post_id && S.posts.some(function (p) { return p.id === a.post_id; }), h = '<div class="warn" role="alert"><h3>' + (a.kind === 'post' || a.kind === 'missed' ? 'Didn\'t go out: ' : '') + esc(a.title) + '</h3>' + (a.place ? '<p><b>Where:</b> ' + esc(a.place) + '</p>' : '') + '<p><b>Why:</b> ' + esc(a.why) + '</p><p><b>What to do:</b> ' + esc(a.todo) + '</p>' +
+          (seen ? '<div class="sc-acts"><button type="button" class="sc-btn" data-see="' + esc(a.post_id) + '">Open the post</button></div>' : '') + (test && !tests && S.can ? '<div class="sc-acts"><button type="button" class="sc-btn" id="c-test">Test the logins now</button></div>' : '') + '</div>';
+        if (test) tests = true; return h;
+      }).join('');
     }
     function look() { if (innerWidth < 1180) $('#c-side').scrollIntoView({ block: 'start' }); }
     function add(d) { S.view = 'add'; S.cur = null; S.day = d; S.find = ''; S.max = 20; draw(); look(); }
@@ -108,25 +128,25 @@
       return '<button type="button" class="chip s-' + t[0] + '" data-id="' + esc(p.id) + '"' + (p.status === 'scheduled' && S.can ? ' draggable="true"' : '') + ' aria-current="' + (S.cur === p.id) + '"><img loading="lazy" alt="" src="' + esc(p.photo) + '"><span><span class="t">' + esc(p.body.split('\n')[0]) + '</span><span class="w">' + esc(places(p)) + '</span><br><span class="st">' + t[1] + '</span></span></button>';
     }
     function row(j, img, small, data) { return '<button type="button" class="row" ' + data + '>' + (img ? '<img loading="lazy" alt="" src="' + esc(img) + '">' : '<span class="no"></span>') + '<span><b>' + esc(name(j)) + '</b><small>' + esc(small) + '</small></span></button>'; }
-    function open_(id) { S.cur = id; S.view = 'post'; draw(); look(); }
+    function open_(id) { S.again = ''; S.cur = id; S.view = 'post'; draw(); look(); }
     function move(p, d) { run('Moving…', function () { return io.save({ id: p.id, day: d }).then(function () { return 'Moved to ' + say(d) + '.'; }); }); }
 
     function side() {
       if (S.view === 'set') return settings(); if (S.view === 'add') return picker();
-      var p = S.view === 'post' && S.posts.filter(function (x) { return x.id === S.cur; })[0]; if (p) return p.status === 'waiting' || p.status === 'scheduled' ? edit(p) : done(p);
+      var p = S.view === 'post' && S.posts.filter(function (x) { return x.id === S.cur; })[0]; if (p) return p.status === 'waiting' || p.status === 'scheduled' || S.again === p.id ? edit(p) : done(p);
       var wait = S.posts.filter(function (x) { return x.status === 'waiting'; }).sort(function (a, b) { return (a.send_at || '9') < (b.send_at || '9') ? -1 : 1; }), skip = S.posts.filter(function (x) { return x.status === 'skipped'; }), miss = S.posts.filter(function (x) { return state(x)[0] === 'missed'; });
-      var part = function (t, l, none) { return l.length || none ? '<h3>' + t + (l.length ? ' (' + l.length + ')' : '') + '</h3>' + (l.length ? '<div class="list">' + l.map(function (x) { return row(jobOf(x), x.photo, (x.status === 'waiting' && x.send_at ? 'For ' + say(dayOf(x.send_at)) + '. ' : '') + who(jobOf(x)), 'data-id="' + esc(x.id) + '"'); }).join('') + '</div>' : '<p class="sc-note">' + none + '</p>') : ''; };
-      $('#c-side').innerHTML = '<div class="box">' + part('Needs approval', wait, 'Nothing is waiting. When you publish a job to the map, its post shows up here.') + part('Missed', miss) + part('Skipped', skip) + '</div>';
+      var part = function (t, l, none) { return l.length || none ? '<h3>' + t + (l.length ? ' (' + l.length + ')' : '') + '</h3>' + (l.length ? '<div class="list">' + l.map(function (x) { return row(jobOf(x), x.photo, (x.hold_note ? x.hold_note + ' ' : x.status === 'waiting' && x.send_at ? 'For ' + say(dayOf(x.send_at)) + '. ' : '') + who(jobOf(x)), 'data-id="' + esc(x.id) + '"'); }).join('') + '</div>' : '<p class="sc-note">' + none + '</p>') : ''; };
+      $('#c-side').innerHTML = '<div class="box">' + part(S.set.auto_on ? 'Needs a look' : 'Needs approval', wait, S.set.auto_on ? 'Nothing needs you. Jobs you publish to the map are planned by themselves. A post that fails a check shows up here with the reason.' : 'Nothing is waiting. When you publish a job to the map, its post shows up here.') + part('Missed', miss) + part('Skipped', skip) + '</div>';
       all('.row').forEach(function (b) { b.onclick = function () { open_(b.dataset.id); }; });
     }
     function close_() { S.view = ''; S.cur = null; draw(); }
 
-    // Older jobs are never queued by themselves. Staff pick them here.
+    // Staff can always pick a job themselves, whether or not the calendar fills itself.
     function picker() {
       var v = $('#c-side'); v.innerHTML = '<div class="box"><h3>' + (S.day ? 'Pick a job for ' + say(S.day) : 'Pick a job to post') + '</h3><p class="sc-hint hint">Jobs on the map with a photo, newest first. Jobs posted in the last ' + S.set.repeat_months + ' months are left out.</p><input id="c-find" type="search" placeholder="Town, service, name or job number" aria-label="Find a job"><div class="list" id="c-jobs"></div><button type="button" class="sc-btn" id="c-close">Close</button></div>';
       $('#c-close').onclick = close_;
       var fill = function () {
-        var l = S.jobs.filter(function (j) { return j.photos.length && !used(j) && (!S.find || [name(j), j.customer, j.job_ref, j.body].join(' ').toLowerCase().indexOf(S.find) >= 0); });
+        var l = S.jobs.filter(function (j) { return j.photos.length && !j.no_social && !used(j) && (!S.find || [name(j), j.customer, j.job_ref, j.body].join(' ').toLowerCase().indexOf(S.find) >= 0); });
         $('#c-jobs').innerHTML = l.slice(0, S.max).map(function (j) { return row(j, j.photos[0].url, [j.date_label, who(j)].filter(Boolean).join('. '), 'data-job="' + esc(j.id) + '"'); }).join('') + (l.length > S.max ? '<button type="button" class="sc-btn" id="c-more">Show more (' + (l.length - S.max) + ')</button>' : '') + (l.length ? '' : '<p class="sc-note">No job found.</p>');
         all('[data-job]').forEach(function (b) { b.onclick = function () { var j = S.jobs.filter(function (x) { return x.id === b.dataset.job; })[0]; edit({ id: null, status: 'waiting', story_id: j.id, photo: j.photos[0].url, body: JGShowcase.draftPost(j, [{ id: j.place_id, name: j.town }]), branch: j.branch, to_google: true, to_facebook: true }); look(); }; });
         if ($('#c-more')) $('#c-more').onclick = function () { S.max += 40; fill(); };
@@ -135,26 +155,30 @@
     }
 
     function edit(p) {
-      var j = jobOf(p), on = p.status === 'scheduled', was = on ? dayOf(p.send_at) : '', miss = state(p)[0] === 'missed', idea = !on && p.send_at && Date.parse(p.send_at) > Date.now() ? dayOf(p.send_at) : '', day = on && !miss ? was : idea || S.day || nextOpen(), v = $('#c-side'), off = S.can ? '' : ' disabled';
+      var j = jobOf(p), home = pageFor(p.branch), on = p.status === 'scheduled', was = on ? dayOf(p.send_at) : '', miss = state(p)[0] === 'missed', idea = !on && p.send_at && Date.parse(p.send_at) > Date.now() ? dayOf(p.send_at) : '', day = on && !miss ? was : S.again && S.again === p.id ? nextOpen() : idea || S.day || nextOpen(), v = $('#c-side'), off = S.can ? '' : ' disabled';
       v.innerHTML = '<div class="box"><div><h3>' + esc(name(j)) + '</h3><p class="hint">' + esc(who(j)) + '. Only staff see the name.</p></div>' +
-        (miss ? '<p class="sc-hold">This was planned for ' + say(was) + ', but posting was off. Pick a new day.</p>' : '') +
+        (p.hold_note && !on ? '<p class="sc-hold"><b>Why it waits:</b> ' + esc(p.hold_note) + '</p>' : '') + (on && p.auto ? '<p class="hint">Planned automatically. You can move it, change it, skip it or remove it.</p>' : '') +
+        (miss ? '<p class="sc-hold">This was planned for ' + say(was) + ', but it did not go out. Pick a new day.</p>' : '') +
         '<div class="lab">Photo<div class="pics">' + (j ? j.photos : []).map(function (x, i) { return '<button type="button" data-pic="' + i + '" aria-label="Photo ' + (i + 1) + '" aria-pressed="' + (x.url === p.photo) + '"' + off + '><img alt="" src="' + esc(x.url) + '"></button>'; }).join('') + '</div></div>' +
         '<label>Post<textarea id="c-body" maxlength="1400" style="min-height:200px"' + off + '>' + esc(p.body) + '</textarea></label>' +
-        '<div class="lab">Where it goes<label class="tick"><input type="checkbox" id="c-g"' + (p.to_google ? ' checked' : '') + off + '><span>Google</span></label><select id="c-branch" aria-label="Google profile"' + off + '>' + S.set.branches.map(function (b) { return '<option value="' + esc(b.id) + '"' + (b.id === p.branch ? ' selected' : '') + '>' + esc(b.name) + ' profile' + (j && b.id === j.branch ? ' (nearest)' : '') + '</option>'; }).join('') + '</select><label class="tick"><input type="checkbox" id="c-f"' + (p.to_facebook ? ' checked' : '') + off + '><span>Facebook, your company page</span></label></div>' +
+        '<div class="lab">Where it goes<label class="tick"><input type="checkbox" id="c-g"' + (p.to_google ? ' checked' : '') + off + '><span>Google</span></label><select id="c-branch" aria-label="Google profile"' + off + '>' + S.set.branches.map(function (b) { return '<option value="' + esc(b.id) + '"' + (b.id === p.branch ? ' selected' : '') + '>' + esc(b.name) + ' profile' + (j && b.id === j.branch ? ' (nearest)' : '') + '</option>'; }).join('') + '</select><label class="tick"><input type="checkbox" id="c-f"' + (p.to_facebook ? ' checked' : '') + off + '><span>Facebook</span></label><select id="c-page" aria-label="Facebook page"' + off + '>' + (S.set.pages || []).map(function (g) { return '<option value="' + esc(g.id) + '"' + (g.id === (p.fb_page || home) ? ' selected' : '') + '>' + esc(g.name) + ' page</option>'; }).join('') + '</select></div>' +
         '<label>Day<input type="date" id="c-day" value="' + day + '" min="' + today() + '"' + off + '><span class="hint" id="c-when"></span></label>' +
-        '<p class="sc-note" id="c-err" role="status"></p><div class="sc-acts">' + (S.can ? '<button type="button" class="sc-btn go" id="c-save">' + (on ? 'Save' : 'Approve') + '</button>' + (p.id ? '<button type="button" class="sc-btn" id="c-skip">Skip</button><button type="button" class="sc-btn" id="c-drop">Remove</button>' : '') : '') + '<button type="button" class="sc-btn" id="c-close">Close</button></div></div>';
+        '<p class="sc-note" id="c-err" role="status"></p><div class="sc-acts">' + (S.can ? '<button type="button" class="sc-btn go" id="c-save">' + (on || S.again === p.id ? 'Save' : 'Approve') + '</button>' + (p.id && S.again !== p.id ? '<button type="button" class="sc-btn" id="c-skip">Skip</button><button type="button" class="sc-btn" id="c-drop">Remove</button>' : '') : '') + '<button type="button" class="sc-btn" id="c-close">Close</button></div></div>';
       var pic = p.photo, tell = function () { var d = $('#c-day').value; $('#c-when').textContent = d ? 'Goes out ' + say(d) + ' at ' + clock(S.set.at_time) + '.' + (taken(d) && d !== was && d !== idea ? (on && !miss ? ' That day has a post, so the two will trade days.' : ' That day already has a post.') : '') : ''; };
       tell(); $('#c-day').oninput = tell; $('#c-close').onclick = close_; if (!S.can) return;
       $('#c-branch').hidden = !p.to_google; $('#c-g').onchange = function () { $('#c-branch').hidden = !this.checked; };
+      // The page follows the Google profile until someone picks another.
+      $('#c-page').hidden = !p.to_facebook; $('#c-f').onchange = function () { $('#c-page').hidden = !this.checked; }; $('#c-branch').onchange = function () { $('#c-page').value = pageFor(this.value); };
       all('[data-pic]').forEach(function (b) { b.onclick = function () { pic = j.photos[+b.dataset.pic].url; all('[data-pic]').forEach(function (x) { x.setAttribute('aria-pressed', x === b); }); }; });
       $('#c-save').onclick = function () {
-        var o = { body: $('#c-body').value, photo: pic, branch: $('#c-branch').value, to_google: $('#c-g').checked, to_facebook: $('#c-f').checked, approve: true }, d = $('#c-day').value;
+        var o = { body: $('#c-body').value, photo: pic, branch: $('#c-branch').value, fb_page: $('#c-page').value === pageFor($('#c-branch').value) ? '' : $('#c-page').value, to_google: $('#c-g').checked, to_facebook: $('#c-f').checked, approve: true }, d = $('#c-day').value;
         if (!d) return err('Pick a day.'); if (p.id) o.id = p.id; else o.story_id = p.story_id; if (d !== was || miss) o.day = d;
-        run('Saving…', function () { return io.save(o).then(function () { S.view = ''; S.cur = null; S.month = d.slice(0, 7); return (on ? 'Saved. ' : 'Approved. ') + 'It is planned for ' + say(d) + '.' + (S.set.sending ? '' : ' Posting is still off.'); }); }, err);
+        var again = S.again === p.id; run('Saving…', function () { return io.save(o).then(function () { S.again = ''; S.view = ''; S.cur = null; S.month = d.slice(0, 7); return (on || again ? 'Saved. ' : 'Approved. ') + 'It is planned for ' + say(d) + '.' + (S.set.sending ? '' : ' Posting is still off.'); }); }, err);
       };
       if ($('#c-skip')) $('#c-skip').onclick = function () { run('Saving…', function () { return io.drop(p.id, 'skip').then(function () { S.view = ''; return 'Skipped. You can bring it back from Skipped.'; }); }, err); };
-      if ($('#c-drop')) $('#c-drop').onclick = function () { var b = this; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Press again to remove'; return; } run('Removing…', function () { return io.drop(p.id, 'remove').then(function () { S.view = ''; return 'Removed. The job is still on the map.'; }); }, err); };
+      if ($('#c-drop')) $('#c-drop').onclick = function () { var b = this; if (!b.dataset.sure) { b.dataset.sure = 1; b.textContent = 'Press again to remove'; return; } run('Removing…', function () { return io.drop(p.id, 'remove').then(function () { S.view = ''; return 'Removed. The job is still on the map' + (S.set.auto_on ? ', and it won\'t be picked again for ' + S.set.repeat_months + ' months.' : '.'); }); }, err); };
     }
+    function pageFor(b) { var x = S.set.branches.filter(function (y) { return y.id === b; })[0]; return (x && x.facebook) || 'main'; }
     function err(t) { var n = $('#c-err') || $('#c-note'); n.textContent = t; n.className = 'sc-note bad'; }
 
     // A post that went out, failed or was skipped.
@@ -164,11 +188,12 @@
         sent(p).map(function (x) {
           var g = x.channel === 'google', n = g ? 'Google' : 'Facebook', good = x.status === 'sent', wait = x.status === 'sending' || x.status === 'taken';
           return '<div class="out-row"><p><b>' + n + ':</b> <span class="' + (good ? 'good' : wait ? '' : 'bad') + '">' + (good ? 'Sent' : wait ? 'Going out now' : x.status === 'unsure' ? 'Not sure it went out' : 'Did not go out') + '</span>' + (x.error ? '<br>' + esc(x.error) : '') + '</p><div class="sc-acts">' + (good && x.url ? '<a class="sc-btn" target="_blank" rel="noopener" href="' + esc(x.url) + '">See it on ' + n + '</a>' : '') +
-            (!good && !wait && S.can ? '<button type="button" class="sc-btn" data-fix="again" data-ch="' + x.channel + '">' + (x.status === 'unsure' ? 'It isn\'t there, send it again' : 'Send again') + '</button><button type="button" class="sc-btn" data-fix="there" data-ch="' + x.channel + '">It\'s on the page</button>' : '') + '</div></div>';
-        }).join('') + '<p class="sc-note" id="c-err" role="status"></p><div class="sc-acts">' + (skip && S.can ? '<button type="button" class="sc-btn go" id="c-back">Bring it back</button>' : '') + '<button type="button" class="sc-btn" id="c-close">Close</button></div></div>';
+            (!good && !wait && S.can ? '<button type="button" class="sc-btn" data-fix="again" data-ch="' + x.channel + '">' + (x.status === 'unsure' ? 'It isn\'t there, send it again' : 'Send again') + '</button><button type="button" class="sc-btn" data-fix="there" data-ch="' + x.channel + '">It\'s on the page</button><button type="button" class="sc-btn" data-fix="leave" data-ch="' + x.channel + '">Leave it</button>' : '') + '</div></div>';
+        }).join('') + (skip && p.hold_note ? '<p class="hint">' + esc(p.hold_note) + '</p>' : '') + '<p class="sc-note" id="c-err" role="status"></p><div class="sc-acts">' + (S.can && p.status === 'failed' && sent(p).every(function (x) { return x.status === 'failed'; }) ? '<button type="button" class="sc-btn go" id="c-redo">Change it and pick a new day</button>' : '') + (skip && S.can ? '<button type="button" class="sc-btn go" id="c-back">Bring it back</button>' : '') + '<button type="button" class="sc-btn" id="c-close">Close</button></div></div>';
       $('#c-close').onclick = close_;
-      if ($('#c-back')) $('#c-back').onclick = function () { run('Saving…', function () { return io.drop(p.id, 'back').then(function () { return 'It needs approval again.'; }); }, err); };
-      all('[data-fix]').forEach(function (b) { b.onclick = function () { run('Saving…', function () { return io.fix(p.id, b.dataset.ch, b.dataset.fix).then(function () { return b.dataset.fix === 'again' ? 'It goes out within 5 minutes.' : 'Marked as sent.'; }); }, err); }; });
+      if ($('#c-redo')) $('#c-redo').onclick = function () { S.again = p.id; edit(p); look(); };
+      if ($('#c-back')) $('#c-back').onclick = function () { run('Saving…', function () { return io.drop(p.id, 'back').then(function () { return S.set.auto_on ? 'It gets a day within 5 minutes, if it passes the checks.' : 'It needs approval again.'; }); }, err); };
+      all('[data-fix]').forEach(function (b) { b.onclick = function () { run('Saving…', function () { return io.fix(p.id, b.dataset.ch, b.dataset.fix).then(function () { return { again: 'It goes out within 5 minutes.', there: 'Marked as sent.', leave: 'Left as it is. The warning is closed.' }[b.dataset.fix]; }); }, err); }; });
     }
 
     function settings() {
