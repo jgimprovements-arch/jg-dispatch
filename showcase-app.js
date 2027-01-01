@@ -59,7 +59,7 @@
   function fromAlbi(p, places) {
     var city = String(p.city || '').trim(), at = String(p.createdAt || ''), zip = String(p.zipCode || p.zip || '').slice(0, 5), spot = places.filter(function (x) { return x.name.toLowerCase() === city.toLowerCase(); })[0];
     return { num: num(p.name), ref: String(p.name || ''), who: p.customerName || '', street: p.address1 || '', city: city, zip: zip, type: p.projectType || '', stage: p.status || '', made: at.slice(0, 10), url: /^https:\/\/app\.albiware\.com\//.test(p.url || '') ? p.url : '',
-      service: KIND[p.projectType] || '', place_id: spot ? spot.id : '', year: Number(at.slice(0, 4)) || null, month: Number(at.slice(5, 7)) || null, sensitive: p.projectType === 'CAT3', out: /lost|cancel/i.test(p.status || '') || p.projectType === 'Biohazard' };
+      service: KIND[p.projectType] || '', place_id: spot ? spot.id : '', year: Number(at.slice(0, 4)) || null, month: Number(at.slice(5, 7)) || null, sensitive: false, out: /lost|cancel/i.test(p.status || '') || p.projectType === 'Biohazard' };
   }
   // Takes the reviewer's own name out of our reply before it goes on the website.
   function plainReply(text, who) {
@@ -148,9 +148,9 @@
         '<div class="sc-row"><label style="grid-column:1/-1">Customer review, if there is one<textarea id="sc-review" maxlength="4000" style="min-height:72px"></textarea><span class="hint">Paste the words from Google. Leave the name out.</span></label>' +
         '<label style="grid-column:1/-1">Our reply<textarea id="sc-reply" maxlength="2000" style="min-height:72px"></textarea></label>' +
         '<label>Stars<select id="sc-stars"><option value="">Not given</option><option>5</option><option>4</option><option>3</option></select></label></div>' +
-        '<label>Social post<textarea id="sc-post" maxlength="1400"></textarea><span class="hint">Written from the text above. It waits for approval before Google or Facebook gets it.</span></label>' +
+        '<label>Social post<textarea id="sc-post" maxlength="1400"></textarea><span class="hint">Written from the text above. It waits on the Social calendar until someone approves it.</span></label>' +
         '<label class="tick"><input type="checkbox" id="sc-featured"><span>Feature this job. Featured jobs show first.</span></label>' +
-        '<label class="tick"><input type="checkbox" id="sc-sensitive"><span>This was a sensitive job, such as sewage, a death or hoarding. Keep it off the map.</span></label>' +
+        '<label class="tick"><input type="checkbox" id="sc-sensitive"><span>This was a sensitive job, such as a death or hoarding. Keep it off the map.</span></label>' +
         '<h3>Before it goes live</h3><ul class="sc-checks" id="sc-checks"></ul>' +
         '<div class="sc-acts"><button type="button" class="sc-btn go" id="sc-pub">Publish to the map</button><button type="button" class="sc-btn" id="sc-save">Save draft</button><button type="button" class="sc-btn" id="sc-off">Take off the map</button><button type="button" class="sc-btn" id="sc-del">Delete draft</button></div>' +
         '<p class="sc-note" id="sc-note" role="status"></p></form><section class="sc-see"><h3>What visitors see</h3><div id="sc-card"></div></section></div>';

@@ -22,7 +22,9 @@ main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font
 <main>
   <h1>Job Showcase</h1><p>Put finished jobs on the website map. Only what you see in the card goes public.</p>
   <div id="bring"><span id="bring-text"></span><button type="button" id="bring-go">Copy the photos over</button></div>
+  <div id="views"></div>
   <div id="app"></div>
+  <div id="cal" hidden></div>
 </main>
 <div id="jg-login"><div>
   <img src="logo.png" alt="" style="height:72px;margin-bottom:14px">
@@ -33,7 +35,8 @@ main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font
   <div id="jg-login-err" style="font-size:14px;color:#a32020;margin-top:12px;min-height:20px"></div>
 </div></div>
 <script src="jg-map.js?v=1"></script>
-<script src="showcase-app.js?v=5"></script>
+<script src="showcase-app.js?v=6"></script>
+<script src="showcase-calendar.js?v=1"></script>
 <script>
 var SB = 'https://nuykvchgecpiuikoerze.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s', H = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
 var $ = function (id) { return document.getElementById(id); }, started = false;
@@ -97,7 +100,30 @@ var io = {
   upload: upload,
   dropPhotos: function (list) { return Promise.all([wipe('showcase-drafts', list), wipe('showcase-photos', list)]).catch(function () {}); },
   write: function (f) { return JGAI.send({ model: 'claude-sonnet-4-6', max_tokens: 400, messages: [{ role: 'user', content: JGShowcase.prompt(f) }] }).then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.content) throw new Error((d.error && d.error.message) || 'The write-up did not work. Please try again.'); return d.content.map(function (c) { return c.text || ''; }).join(''); }); }); },
-  publishedNote: 'It is on the map. The social post is waiting for approval.'
+  publishedNote: 'It is on the map. Its post is on the Social calendar, waiting for approval.'
+};
+// The social calendar. Every change goes through a server function that checks the person's role and the words.
+function rpc(name, body) { return api('/rest/v1/rpc/' + name, 'POST', body); }
+var cal = {
+  posts: function () { return api('/rest/v1/showcase_posts?select=*&order=created_at.desc&limit=1000'); },
+  sends: function () { return api('/rest/v1/showcase_sends?select=post_id,channel,status,url,error,started_at,done_at&order=started_at.desc&limit=1000'); },
+  settings: function () { return api('/rest/v1/showcase_social?select=*').then(one); },
+  me: function () { return rpc('jg_me', {}).then(function (m) { m = (Array.isArray(m) ? m[0] : m) || {}; var r = m.roles || []; return { canPublish: !!m.active && ['Admin', 'Office', 'Sales', 'Project Manager'].some(function (x) { return r.indexOf(x) >= 0; }), admin: !!m.active && r.indexOf('Admin') >= 0 }; }); },
+  // Jobs on the map, with the customer's name for staff and the nearest of our Google profiles.
+  jobs: function () {
+    return Promise.all([api('/rest/v1/showcase_stories?select=id,service,place_id,date_label,body,photos&limit=1000'), api('/rest/v1/showcase_drafts?select=id,customer,job_ref,job_check,year,month&status=eq.live&limit=1000'), io.places(), cal.settings()]).then(function (r) {
+      var d = {}, t = {}; r[1].forEach(function (x) { d[x.id] = x; }); r[2].forEach(function (x) { t[x.id] = x; });
+      return r[0].map(function (s) {
+        var p = t[s.place_id] || {}, far = function (b) { return Math.pow(b.lat - p.lat, 2) + Math.pow((b.lon - p.lon) * 0.71, 2); };
+        return Object.assign({}, d[s.id], s, { town: p.name || '', branch: (r[3].branches.slice().sort(function (a, b) { return far(a) - far(b); })[0] || {}).id });
+      }).sort(function (a, b) { return (b.year * 12 + b.month) - (a.year * 12 + a.month); });
+    });
+  },
+  save: function (p) { return rpc('showcase_post_save', { p: p }); },
+  drop: function (id, how) { return rpc('showcase_post_drop', { p_id: id, p_how: how }); },
+  set: function (p) { return rpc('showcase_social_set', { p: p }); },
+  turn: function (on) { return rpc('showcase_social_switch', { p_on: on }); },
+  fix: function (id, ch, how) { return rpc('showcase_send_fix', { p_id: id, p_channel: ch, p_how: how }); }
 };
 // The RealWork photos: read from RealWork's public address, shrunk, stripped of location data, saved as our own.
 function wait(d) { return d.held_photos.filter(function (x) { return typeof x === 'string'; }); }
@@ -122,7 +148,7 @@ function bring() {
     };
   }).catch(function () {});
 }
-function go() { if (started) return; started = true; $('jg-login').style.display = 'none'; app = JGShowcase.start($('app'), io); addEventListener('beforeunload', function (e) { if (app.dirty()) e.preventDefault(); }); bring(); }
+function go() { if (started) return; started = true; $('jg-login').style.display = 'none'; app = JGShowcase.start($('app'), io); var c = JGCalendar.start($('cal'), cal); JGCalendar.tabs($('views'), $('app'), $('cal'), c.show); addEventListener('beforeunload', function (e) { if (app.dirty()) e.preventDefault(); }); bring(); }
 function jgGoogleCb(r) {
   var p = JSON.parse(atob((window.JGSession ? JGSession.capture(r) : r.credential).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
   if (!/@jg-restoration\.com$/.test(p.email)) { $('jg-login-err').textContent = 'Use your @jg-restoration.com account.'; return; }
