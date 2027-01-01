@@ -1,5 +1,5 @@
 /**
- * JG Restoration - public job map  (jg-map.js v1)
+ * JG Restoration - public job map  (jg-map.js v2)
  *
  * Put this where the map should appear, on any website:
  *   <div data-jg-map><p>See our recent jobs, or call (920) 428-4200 day or night.</p></div>
@@ -8,8 +8,15 @@
  * One town or one service, for a city page:
  *   <div data-jg-map data-town="Neenah" data-service="water"></div>
  *
- * A strip of customer reviews from those jobs, for the home page:
+ * The home page widget: the map, the town picker and customer reviews. A press leads to the jobs page:
+ *   <div data-jg-home data-jobs-page="https://www.jg-restoration.com/recent-projects"></div>
+ * If the full map is on the same page, the widget leads there instead.
+ *
+ * Only the customer reviews:
  *   <div data-jg-reviews></div>
+ *
+ * Wrap a block in <div data-jg-block> and its headings and town links get the website's look too.
+ * Fonts come from the page itself (Poppins and Roboto on jg-restoration.com). Nothing extra is loaded.
  *
  * The words inside the div stay on the page until the map has loaded, and if it cannot load.
  * Old links with ?jobId= or ?rwlLocation= in them open the same job or town here.
@@ -64,47 +71,36 @@
   function mercY(lat) { return Math.log(Math.tan(Math.PI / 4 + lat * Math.PI / 360)) * 180 / Math.PI; }
   function project(lon, lat) { return [(lon - GEO.lon0) * GEO.k, (GEO.top - mercY(lat)) * GEO.k]; }
 
-  var CSS = ':host{display:block;--navy:#043e6b;--land:#0d5690;--edge:#2b76b3;--orange:#f2681f;--ink:#12283a;--soft:#506778;--line:#d5dee5;color:var(--ink);font-family:inherit;font-size:16px;line-height:1.5;text-align:left}' +
-    '*{box-sizing:border-box;min-width:0}button,select{font:inherit;color:inherit}' +
-    '.wrap{container-type:inline-size;background:#fff}' +
-    '.bar{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 14px}' +
-    '.bar button{min-height:44px;padding:0 16px;border:1px solid #aebdc9;border-radius:22px;background:#fff;cursor:pointer}' +
-    '.bar button[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}' +
-    '.body{display:grid;grid-template-columns:minmax(0,1fr);background:var(--navy)}' +
-    '.map{position:relative;height:420px;background:var(--navy);overflow:hidden}' +
-    'svg{display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab}svg.drag{cursor:grabbing}' +
-    '.land{fill:var(--land)}.county{fill:none;stroke:var(--edge);stroke-width:1;vector-effect:non-scaling-stroke}' +
-    '.dot{cursor:pointer;outline:none}.dot circle{fill:var(--orange);fill-opacity:.86;stroke:#fff;stroke-width:1.5}' +
-    '.dot.area circle{fill:#9fd0f2;fill-opacity:.55;stroke:#cfe7f8}' +
-    '.dot.on circle,.dot:focus-visible circle{stroke-width:4;fill-opacity:1}' +
-    'svg text{fill:#fff;font-size:13px;font-weight:600;paint-order:stroke;stroke:var(--navy);stroke-width:3.5px;stroke-linejoin:round;pointer-events:none}' +
-    'svg text.area{font-weight:400;fill:#d9ecfa}svg text.n{stroke:none;text-anchor:middle;font-weight:700;fill:#1d1208}' +
-    '.zoom{position:absolute;right:12px;bottom:12px;display:grid;gap:6px}' +
-    '.zoom button{width:44px;height:44px;border:0;border-radius:8px;background:#fff;font-size:22px;line-height:1;cursor:pointer}' +
-    '.zoom button.all{font-size:13px}' +
-    '.side{background:#fff;padding:20px 0 0;display:flex;flex-direction:column;gap:16px}' +
-    '.side label{font-size:14px;color:var(--soft);display:grid;gap:4px}' +
-    'select{width:100%;min-height:44px;font-size:16px;padding:0 12px;border:1px solid #aebdc9;border-radius:8px;background:#fff}' +
-    'h3{margin:0;font-size:26px;line-height:1.15;color:var(--navy);text-wrap:balance}.sub{margin:4px 0 0;color:var(--soft)}' +
-    '.bars{display:grid;gap:8px;margin:0;padding:0;list-style:none}.bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;font-size:15px}' +
-    '.bars i{grid-column:1/-1;display:block;height:6px;background:#e6edf2}.bars b{display:block;height:6px;background:var(--orange)}' +
-    '.call{display:flex;align-items:center;justify-content:center;min-height:48px;background:var(--orange);color:#1d1208;font-weight:700;text-decoration:none;border-radius:8px;padding:8px 16px;text-align:center}' +
-    '.stories{display:grid;grid-template-columns:minmax(0,1fr);gap:24px;padding:28px 0 0}' +
-    '.stories h4{margin:0;font-size:20px;color:var(--navy)}' +
-    '.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}' +
-    '.card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:10px;overflow:hidden;background:#fff}' +
-    '.photos{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;background:#e6edf2}' +
-    '.photos img{flex:0 0 100%;width:100%;aspect-ratio:4/3;object-fit:cover;scroll-snap-align:start;display:block}' +
-    '.txt{padding:16px 18px 18px;display:grid;gap:8px}.txt h5{margin:0;font-size:18px;line-height:1.25;color:var(--navy)}' +
-    '.txt p{margin:0}.when{color:var(--soft);font-size:14px}blockquote{margin:4px 0 0;padding:12px 14px;background:#eef5fa;border-radius:8px;font-size:15px}' +
-    '.tags{display:flex;flex-wrap:wrap;gap:6px 14px;color:var(--soft);font-size:14px}.tags b{color:#a84300}.reply{display:block;margin-top:8px;padding-top:8px;border-top:1px solid #cfdde7;font-size:14px;color:var(--soft)}' +
-    '.card.hit{outline:4px solid var(--orange);outline-offset:3px}.pair{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}.pair select{width:220px}.more{justify-self:center;min-height:48px;padding:0 24px;border:1px solid var(--navy);border-radius:8px;background:#fff;color:var(--navy);font-weight:600;cursor:pointer}' +
-    '.strip{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;padding:4px 2px 12px}.strip blockquote{flex:0 0 min(340px,86%);margin:0;scroll-snap-align:start;background:#eef5fa}.strip cite{display:block;margin-top:10px;font-style:normal;font-size:14px;color:var(--soft)}' +
-    '.stars{color:#a84300;letter-spacing:2px;display:block}.none{color:var(--soft);margin:0}' +
-    'button:focus-visible,select:focus-visible,a:focus-visible{outline:3px solid #1f8fd1;outline-offset:2px}' +
-    '@container(min-width:620px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}}' +
-    '@container(min-width:820px){.body{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}.map{height:560px}.side{padding:24px;height:560px;overflow-y:auto}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}}' +
-    '@container(max-width:819px){.body{background:none}}';
+  var CSS = ':host{display:block;--navy:#043e6e;--blue:#269bcf;--flame:#ee4926;--ink:#000;--soft:#4d5c68;--line:#d3dae0;--grey:#dadfe3;--pale:#f2f2f2;color:var(--ink);font-family:var(--jg-body,Roboto,Arial,sans-serif);font-size:16px;line-height:1.5;text-align:left}*{box-sizing:border-box;min-width:0}button,select{font:inherit;color:inherit}.wrap{container-type:inline-size;scroll-margin-top:320px}h3,h4,h5{font-family:var(--jg-head,Poppins,Arial,sans-serif);font-weight:700;color:var(--navy);margin:0;text-wrap:balance}.bar{display:flex;flex-wrap:wrap;gap:8px;padding:0 0 16px}.bar button{min-height:44px;padding:0 16px;border:1px solid var(--blue);border-radius:8px;background:#fff;color:var(--navy);font-weight:700;cursor:pointer}.bar button:hover{background:#e9f5fb}.bar button[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}.body{display:grid;grid-template-columns:minmax(0,1fr);border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}.map{position:relative;height:420px;background:var(--grey);overflow:hidden}svg{display:block;width:100%;height:100%;touch-action:pan-y;cursor:grab}svg.drag{cursor:grabbing}.land{fill:#fff}.county{fill:none;stroke:#d5dce2;stroke-width:1;vector-effect:non-scaling-stroke}.dot{cursor:pointer;outline:none}.dot circle{fill:var(--blue);stroke:#fff;stroke-width:1.5}.dot:hover circle{fill:var(--navy)}.dot.area circle{fill-opacity:.35}.dot.on circle{fill:var(--flame);stroke-width:3}.dot:focus-visible circle{stroke:var(--navy);stroke-width:4}svg text{fill:var(--navy);font-size:13px;font-weight:700;paint-order:stroke;stroke:#fff;stroke-width:3.5px;stroke-linejoin:round;pointer-events:none}svg text.area{font-weight:400}svg text.n{stroke:none;text-anchor:middle;fill:#00243f}.zoom{position:absolute;right:12px;bottom:12px;display:grid;gap:6px}.zoom button{width:44px;height:44px;border:1px solid var(--line);border-radius:8px;background:#fff;color:var(--navy);font-size:22px;font-weight:700;line-height:1;cursor:pointer}.zoom button.all{font-size:13px}.side{background:#fff;padding:20px;display:flex;flex-direction:column;gap:16px}.side label{font-size:14px;font-weight:700;display:grid;gap:4px}select{width:100%;min-height:44px;font-size:16px;padding:0 12px;border:1px solid #98a5b0;border-radius:5px;background:#fff}h3{font-size:24px;line-height:1.25}.sub{margin:4px 0 0;color:var(--soft)}.bars{display:grid;gap:8px;margin:0;padding:0;list-style:none}.bars li{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:2px 12px;font-size:15px}.bars i{grid-column:1/-1;display:block;height:6px;border-radius:3px;background:var(--grey)}.bars b{display:block;height:6px;border-radius:3px;background:var(--blue)}.call{display:flex;align-items:center;justify-content:center;min-height:44px;border:1px solid #fff;background:var(--blue);color:#fff;font-weight:700;text-decoration:none;border-radius:8px;padding:8px 16px;text-align:center;cursor:pointer}.call:hover{background:var(--navy)}.stories{display:grid;grid-template-columns:minmax(0,1fr);gap:20px;padding:40px 0 0;scroll-margin-top:320px}.stories h4{font-size:27px;line-height:1.3}.grid{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}.card{display:flex;flex-direction:column;border:1px solid var(--line);border-radius:8px;overflow:hidden;background:#fff}.photos{display:flex;overflow-x:auto;scroll-snap-type:x mandatory;background:var(--grey)}.photos img{flex:0 0 100%;width:100%;aspect-ratio:4/3;object-fit:cover;scroll-snap-align:start;display:block}.txt{padding:16px 18px 18px;display:grid;gap:8px}.txt h5{font-size:18px;line-height:1.3}.txt p{margin:0}blockquote{margin:4px 0 0;padding:12px 14px;background:var(--pale);border-radius:8px;font-size:15px}.tags{display:flex;flex-wrap:wrap;gap:4px 14px;color:var(--soft);font-size:14px}.tags b{color:#b93110}.reply{display:block;margin-top:8px;padding-top:8px;border-top:1px solid #d0d5d9;font-size:14px;color:var(--soft)}.card.hit{outline:3px solid var(--flame);outline-offset:3px}.pair{display:flex;flex-wrap:wrap;justify-content:space-between;align-items:center;gap:12px}.pair select{width:220px}.more{justify-self:center;min-height:44px;padding:0 24px;border:1px solid var(--blue);border-radius:8px;background:#fff;color:var(--navy);font-weight:700;cursor:pointer}.more:hover{background:#e9f5fb}.stars{color:#f5a800;letter-spacing:2px;display:block;font-size:18px;line-height:1.2}.none{color:var(--soft);margin:0}.home .map{height:340px}.home .side{gap:14px}.pickd{display:grid;gap:10px}.pickd img{width:100%;aspect-ratio:16/9;object-fit:cover;border-radius:8px;display:block;background:var(--grey)}.pickd p{margin:0}.clamp{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:3;overflow:hidden}.revs{position:relative;margin-top:20px}.strip{display:flex;gap:16px;overflow-x:auto;scroll-snap-type:x mandatory;scrollbar-width:none}.strip::-webkit-scrollbar{display:none}.rev{flex:0 0 86%;scroll-snap-align:start;display:flex;flex-direction:column;gap:10px;align-items:center;text-align:center;background:#fff;border:1px solid var(--line);border-radius:8px;padding:20px 18px;color:var(--ink);cursor:pointer}.rev .clamp{-webkit-line-clamp:5;font-size:15px;line-height:1.45}.rev .go{color:var(--navy);font-weight:700;text-decoration:underline;font-size:14px}.rev:hover{border-color:var(--blue)}.rev .who{margin-top:auto;font-size:14px;color:var(--soft)}.step{display:flex;gap:8px;align-items:center;justify-content:center;margin-top:12px}.step button{width:44px;height:44px;border:1px solid #fff;border-radius:8px;background:var(--blue);color:#fff;font-size:22px;font-weight:700;line-height:1;cursor:pointer}.step button:hover{background:var(--navy)}.step a{color:var(--navy);font-weight:700;padding:10px 8px}dialog{width:min(560px,calc(100vw - 32px));max-height:min(80vh,720px);overflow:auto;border:0;border-radius:8px;padding:24px;color:var(--ink)}dialog::backdrop{background:rgba(0,20,38,.6)}dialog .in{display:grid;gap:12px}dialog p{margin:0}dialog .call{justify-self:start;min-width:120px}button:focus-visible,select:focus-visible,a:focus-visible,.strip:focus-visible,.photos:focus-visible{outline:3px solid #0b6fa4;outline-offset:2px}@container(min-width:620px){.grid{grid-template-columns:repeat(2,minmax(0,1fr))}.rev{flex-basis:calc((100% - 16px)/2)}}@container(min-width:820px){.body{grid-template-columns:minmax(0,1.7fr) minmax(0,1fr)}.map{height:600px}.side{padding:24px;height:600px;overflow-y:auto}.grid{grid-template-columns:repeat(3,minmax(0,1fr))}.home .map,.home .side{height:560px}.side{border-left:1px solid var(--line)}.home .side{order:-1;border-left:0;border-right:1px solid var(--line)}.home .body{grid-template-columns:360px minmax(0,1fr)}.rev{flex-basis:calc((100% - 48px)/4)}}@media(prefers-reduced-motion:no-preference){.strip{scroll-behavior:smooth}}';
+
+
+  // The page's own fonts, read off the page, so the map follows the website if its fonts ever change.
+  function fonts(host) {
+    // The font that carries the most words, so one odd heading or button doesn't decide it.
+    function most(sel, name) {
+      var sum = {}, top = '';
+      Array.prototype.forEach.call(document.querySelectorAll(sel), function (n) {
+        if (!n.offsetWidth || n.closest('[data-jg-block],[data-jg-map],[data-jg-home],[data-jg-reviews]')) return;
+        var f = getComputedStyle(n).fontFamily; if (!f || /^(times|"times|serif)/i.test(f)) return;
+        sum[f] = (sum[f] || 0) + n.textContent.length; if (!top || sum[f] > sum[top]) top = f;
+      });
+      if (top) host.style.setProperty(name, top);
+    }
+    most('h1,h2', '--jg-head'); most('p', '--jg-body');
+  }
+  // Headings and links that sit beside the map in the pasted block.
+  function dress() {
+    if (document.getElementById('jg-block-css') || !document.querySelector('[data-jg-block]')) return;
+    var st = el('style', { id: 'jg-block-css', text: '[data-jg-block]{max-width:1200px;margin:0 auto;font:16px/1.5 var(--jg-body,Roboto,Arial,sans-serif);color:#000;text-align:left}' +
+      '[data-jg-block] h2,[data-jg-block] h3{font-family:var(--jg-head,Poppins,Arial,sans-serif);font-weight:700;color:#043e6e;line-height:1.3;letter-spacing:normal;text-wrap:balance}' +
+      '[data-jg-block] h2{font-size:27px;margin:0 0 8px;text-align:center}[data-jg-block] h2+p{max-width:920px;margin:0 auto 24px;text-align:center}[data-jg-block] h3{font-size:22px;margin:40px 0 12px}' +
+      '[data-jg-block] h4{color:#043e6e}[data-jg-block] a{color:#043e6e}' +
+      '[data-jg-block] .jg-towns{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 16px}[data-jg-block] .jg-towns a{display:block;padding:9px 0;text-decoration:underline}' +
+      '[data-jg-block] .jg-all-jobs summary{cursor:pointer;padding:14px 16px;background:#f2f2f2;margin:0 0 8px;color:#043e6e;font-weight:700}[data-jg-block] .jg-all-jobs summary h3{display:inline;margin:0}[data-jg-block] .jg-all-jobs article{padding:4px 16px 14px;max-width:80ch}' });
+    document.head.appendChild(st);
+    Array.prototype.forEach.call(document.querySelectorAll('[data-jg-block]'), fonts);
+  }
+  function stars(n) { return n ? el('span', { 'class': 'stars', role: 'img', 'aria-label': n + ' out of 5 stars', text: '\u2605\u2605\u2605\u2605\u2605'.slice(0, n) }) : null; }
 
   function card(s, placeName) {
     var photos = (s.photos || []).filter(function (p) { return p && p.url; });
@@ -117,7 +113,7 @@
         el('span', { 'class': 'tags' }, [s.featured ? el('b', { text: 'Featured job' }) : null, s.date_label ? el('span', { text: s.date_label }) : null, KINDS[s.property] ? el('span', { text: KINDS[s.property] }) : null]),
         s.body ? el('p', { text: s.body }) : null,
         s.review_text ? el('blockquote', {}, [
-          s.review_stars ? el('span', { 'class': 'stars', role: 'img', 'aria-label': s.review_stars + ' out of 5 stars', text: '\u2605\u2605\u2605\u2605\u2605'.slice(0, s.review_stars) }) : null,
+          stars(s.review_stars),
           el('span', { text: '\u201c' + s.review_text + '\u201d' }),
           s.reply_text ? el('span', { 'class': 'reply', text: 'Our reply: ' + s.reply_text }) : null
         ]) : null
@@ -125,22 +121,36 @@
     ]);
   }
 
-  // A strip of customer reviews, for the home page.
+  // Customer reviews side by side. A press opens the whole review and our reply.
+  function strip(d, root, allReviews) {
+    var names = {}; d.places.forEach(function (p) { names[p.id] = p.name + ', WI'; });
+    var list = d.stories.filter(function (s) { return s.review_text && s.review_text.length > 40; }).slice(0, 20);
+    if (!list.length) return null;
+    var box = el('dialog', { 'aria-label': 'Customer review' });
+    box.addEventListener('click', function (e) { if (e.target === box) box.close(); });
+    var where = function (s) { return NAME[s.service] + ' in ' + (names[s.place_id] || 'Wisconsin'); };
+    var row = el('div', { 'class': 'strip', tabindex: 0, role: 'group', 'aria-label': 'Customer reviews' }, list.map(function (s) {
+      return el('button', { type: 'button', 'class': 'rev', onclick: function () {
+        box.textContent = '';
+        box.appendChild(el('div', { 'class': 'in' }, [stars(s.review_stars), el('h5', { text: where(s) }), el('p', { text: '\u201c' + s.review_text + '\u201d' }),
+          s.reply_text ? el('blockquote', { text: 'Our reply: ' + s.reply_text }) : null,
+          el('button', { type: 'button', 'class': 'call', text: 'Close', onclick: function () { box.close(); } })]));
+        box.showModal();
+      } }, [stars(s.review_stars), el('span', { 'class': 'clamp', text: '\u201c' + s.review_text + '\u201d' }), s.review_text.length > 170 || s.reply_text ? el('span', { 'class': 'go', text: 'Read it all' }) : null, el('span', { 'class': 'who', text: where(s) })]);
+    }));
+    function move(way) { var c = row.firstChild; row.scrollBy({ left: way * Math.max(c.offsetWidth + 16, row.clientWidth - 40) }); }
+    return el('div', { 'class': 'revs' }, [row, el('div', { 'class': 'step' }, [
+      el('button', { type: 'button', 'aria-label': 'Earlier reviews', text: '\u2039', onclick: function () { move(-1); } }),
+      allReviews ? el('a', { href: allReviews, text: 'All our reviews' }) : null,
+      el('button', { type: 'button', 'aria-label': 'More reviews', text: '\u203a', onclick: function () { move(1); } })
+    ]), box]);
+  }
   function reviews(host, opts) {
     opts = opts || {};
     return (opts.source || liveSource()).load().then(function (d) {
-      var list = d.stories.filter(function (s) { return s.review_text && s.review_text.length > 40; }).slice(0, 20), names = {};
-      if (!list.length) return;
-      d.places.forEach(function (p) { names[p.id] = p.name + ', WI'; });
-      var root = host.shadowRoot || host.attachShadow({ mode: 'open' }); root.textContent = '';
-      root.appendChild(el('style', { text: CSS }));
-      root.appendChild(el('div', { 'class': 'strip', tabindex: 0, role: 'group', 'aria-label': 'Customer reviews' }, list.map(function (s) {
-        return el('blockquote', {}, [
-          s.review_stars ? el('span', { 'class': 'stars', role: 'img', 'aria-label': s.review_stars + ' out of 5 stars', text: '\u2605\u2605\u2605\u2605\u2605'.slice(0, s.review_stars) }) : null,
-          el('span', { text: '\u201c' + (s.review_text.length > 320 ? s.review_text.slice(0, 300).replace(/\s+\S*$/, '') + '\u2026' : s.review_text) + '\u201d' }),
-          el('cite', { text: NAME[s.service] + ' in ' + (names[s.place_id] || 'Wisconsin') })
-        ]);
-      })));
+      var root = host.shadowRoot || host.attachShadow({ mode: 'open' }), row = strip(d, root, host.getAttribute('data-reviews-page')); if (!row) return;
+      root.textContent = ''; fonts(host);
+      root.appendChild(el('style', { text: CSS })); root.appendChild(el('div', { 'class': 'wrap' }, [row]));
     });
   }
 
@@ -150,6 +160,10 @@
     root.textContent = '';
     var onlyTown = opts.town || host.getAttribute('data-town') || '';
     var onlyService = opts.service || host.getAttribute('data-service') || '';
+    var home = !!(opts.home || host.hasAttribute('data-jg-home'));
+    var jobsPage = opts.jobsPage || host.getAttribute('data-jobs-page') || 'https://www.jg-restoration.com/recent-projects';
+    var reviewsPage = host.getAttribute('data-reviews-page') || 'https://www.jg-restoration.com/reviews';
+    fonts(host);
     var phone = opts.phone || host.getAttribute('data-phone') || '(920) 428-4200';
     var source = opts.source || liveSource();
     var data = null, service = onlyService, kind = '', picked = null, view = null, userMoved = false, step = onlyTown ? 60 : 12, max = step, hit = null, text = null;
@@ -167,7 +181,8 @@
     var side = el('div', { 'class': 'side', 'aria-live': 'polite' });
     var stories = el('div', { 'class': 'stories' });
     root.appendChild(el('style', { text: CSS }));
-    root.appendChild(el('div', { 'class': 'wrap' }, [onlyService ? null : bar, el('div', { 'class': 'body' }, [map, side]), stories, el('slot', { name: 'jg-all' })]));
+    var wrap = el('div', { 'class': 'wrap' + (home ? ' home' : '') }, home ? [el('div', { 'class': 'body' }, [map, side])] : [onlyService ? null : bar, el('div', { 'class': 'body' }, [map, side]), stories, el('slot', { name: 'jg-all' })]);
+    root.appendChild(wrap);
 
     // A town's few fires or mold jobs are not counted out loud, but a published story always gets its dot.
     function label(p) { return p.name + (p.is_area ? '' : ', WI'); }
@@ -200,7 +215,7 @@
         var tries = [[m.x + m.r + 4, m.y + 4, 'start'], [m.x - m.r - 4, m.y + 4, 'end'], [m.x, m.y - m.r - 5, 'middle'], [m.x, m.y + m.r + 15, 'middle']];
         for (var i = 0; i < tries.length; i++) {
           var t = tries[i], left = t[2] === 'start' ? t[0] : t[2] === 'end' ? t[0] - w : t[0] - w / 2, b = [left, t[1] - 12, left + w, t[1] + 4];
-          var hit = boxes.some(function (c) { return b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]; }) ||
+          var hit = left < 2 || left + w > map.clientWidth - 2 || boxes.some(function (c) { return b[0] < c[2] && b[2] > c[0] && b[1] < c[3] && b[3] > c[1]; }) ||
             made.some(function (c) { return c !== m && c.n >= m.n / 3 && !c.p.is_area && b[0] < c.x + c.r * .8 && b[2] > c.x - c.r * .8 && b[1] < c.y + c.r * .8 && b[3] > c.y - c.r * .8; });
           if (!hit) { boxes.push(b); m.t = t; break; }
         }
@@ -231,17 +246,47 @@
       if (p && p.lat !== null) { var d = p.is_area ? .55 : .3; fit([p.lon - d, p.lat - d * .8, p.lon + d, p.lat + d * .8]); } else fit(HOME);
       draw(); panel(); list();
     }
+    // On the home page a press shows one job from that town and the way to the rest.
+    function toJobs(id) {
+      var full = document.querySelector('[data-jg-map]');
+      if (full && full.jgPick) return { href: '#jg-map', onclick: function (e) { e.preventDefault(); full.jgPick(id); } };
+      var p = id && byId(id);
+      return { href: jobsPage + (p ? (jobsPage.indexOf('?') < 0 ? '?' : '&') + 'town=' + encodeURIComponent(p.name) : '') };
+    }
+    function homePanel() {
+      var p = picked && byId(picked), total = data.all ? data.all.jobs : 0;
+      side.textContent = '';
+      side.appendChild(el('label', { text: 'Find your town' }, [towns()]));
+      if (!p) {
+        side.appendChild(el('div', {}, [el('h3', { text: total.toLocaleString('en-US') + ' jobs across Wisconsin' }), el('p', { 'class': 'sub', text: 'Since 2022, by JG Restoration.' })]));
+        side.appendChild(el('ul', { 'class': 'bars' }, SERVICES.slice(0, 5).map(function (s) {
+          var n = (data.all && data.all.by_service[s[0]]) || 0, b = el('b', {}); b.style.width = Math.max(2, n / (data.all ? data.all.by_service.water || 1 : 1) * 100) + '%';
+          return n ? el('li', {}, [el('span', { text: s[1] }), el('span', { text: n.toLocaleString('en-US') }), el('i', {}, [b])]) : null;
+        })));
+        side.appendChild(el('a', Object.assign({ 'class': 'call', text: 'See all our jobs' }, toJobs(null))));
+        return;
+      }
+      var here = data.stories.filter(function (s) { return s.place_id === p.id; }), photo = function (s) { return (s.photos || []).filter(function (x) { return x && x.url; })[0]; };
+      var s = here.filter(function (x) { return x.featured && photo(x); })[0] || here.filter(photo)[0] || here[0], pic = s && photo(s), n = count(p);
+      side.appendChild(el('h3', { text: n.toLocaleString('en-US') + (n === 1 ? ' job in ' : ' jobs in ') + label(p) }));
+      if (s) side.appendChild(el('div', { 'class': 'pickd' }, [pic ? el('img', { src: pic.url, alt: pic.alt || NAME[s.service] + ' in ' + label(p) }) : null,
+        el('span', { 'class': 'tags' }, [el('b', { text: NAME[s.service] }), s.date_label ? el('span', { text: s.date_label }) : null]), s.body ? el('p', { 'class': 'clamp', text: s.body }) : null]));
+      else side.appendChild(el('p', { 'class': 'none', text: 'Call us for work we have done near you.' }));
+      side.appendChild(here.length ? el('a', Object.assign({ 'class': 'call', text: here.length === 1 ? 'Read this job' : 'Read ' + here.length + ' job stories' }, toJobs(p.id))) : el('a', { 'class': 'call', href: 'tel:+1' + phone.replace(/\D/g, ''), text: 'Call ' + phone }));
+    }
+    function towns() {
+      var s = el('select', { onchange: function () { pick(this.value || null); var n = side.querySelector('select'); if (n) n.focus({ preventScroll: true }); } }, [el('option', { value: '', text: 'All towns' })]
+        .concat(data.places.filter(function (q) { return count(q) > 0; }).sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (q) { return el('option', { value: q.id, text: label(q) + ' (' + count(q).toLocaleString('en-US') + ')' }); })));
+      s.value = picked || ''; return s;
+    }
     function panel() {
+      if (home) return homePanel();
       var p = picked && byId(picked), total = 0, sums = {};
       (p ? [p] : data.all ? [data.all] : data.places).forEach(function (q) { total += q === data.all ? (service ? q.by_service[service] || 0 : q.jobs) : count(q); Object.keys(q.by_service || {}).forEach(function (k) { sums[k] = (sums[k] || 0) + q.by_service[k]; }); });
       var max = Math.max.apply(null, Object.keys(sums).map(function (k) { return sums[k]; }).concat([1]));
       var what = service ? NAME[service].toLowerCase() + ' ' : '';
       side.textContent = '';
-      if (!onlyTown) side.appendChild(el('label', { text: 'Find your town' }, [(function () {
-        var s = el('select', { onchange: function () { pick(this.value || null); } }, [el('option', { value: '', text: 'All towns' })]
-          .concat(data.places.filter(function (q) { return count(q) > 0; }).sort(function (a, b) { return a.name < b.name ? -1 : 1; }).map(function (q) { return el('option', { value: q.id, text: label(q) + ' (' + count(q).toLocaleString('en-US') + ')' }); })));
-        s.value = picked || ''; return s;
-      })()]));
+      if (!onlyTown) side.appendChild(el('label', { text: 'Find your town' }, [towns()]));
       side.appendChild(el('div', {}, [
         el('h3', { text: p ? total.toLocaleString('en-US') + ' ' + what + (total === 1 ? 'job' : 'jobs') + ' in ' + label(p) : total.toLocaleString('en-US') + ' ' + what + 'jobs across Wisconsin' }),
         el('p', { 'class': 'sub', text: 'Since 2022, by JG Restoration.' })
@@ -253,6 +298,7 @@
       side.appendChild(el('a', { 'class': 'call', href: 'tel:+1' + phone.replace(/\D/g, ''), text: 'Call ' + phone + ', day or night' }));
     }
     function list() {
+      if (home) return;
       var p = picked && byId(picked);
       var year = function (s) { return Number(String(s.date_label || '').slice(-4)) || 0; };
       var here = data.stories.filter(function (s) { return (!service || s.service === service) && (!picked || s.place_id === picked); });
@@ -314,16 +360,16 @@
     // Every job in words, by town. It sits in the page itself, not in the map's own corner,
     // so search engines read it as part of the page and visitors can browse without the map.
     function words() {
-      if (onlyTown || onlyService) return;
+      if (home || onlyTown || onlyService) return;
       if (!text) { text = el('div', { slot: 'jg-all', 'class': 'jg-all-jobs' }); text.style.marginTop = '32px'; host.appendChild(text); }
       text.textContent = '';
-      var h3 = el('h3', { text: 'All job stories by town' }), all = el('details', {}, [el('summary', {}, [h3])]); h3.style.cssText = 'display:inline;margin:0'; all.firstChild.style.cssText = 'cursor:pointer;padding:12px 0'; text.appendChild(all);
+      var h3 = el('h3', { text: 'All job stories by town' }), all = el('details', {}, [el('summary', {}, [h3])]); h3.style.cssText = 'display:inline;margin:0'; text.appendChild(all);
       data.places.slice().sort(function (a, b) { return a.name < b.name ? -1 : 1; }).forEach(function (p) {
         var here = data.stories.filter(function (s) { return s.place_id === p.id; }); if (!here.length) return;
-        var d = el('details', {}, [el('summary', { text: label(p) + ' (' + here.length + ')' })]); d.style.borderTop = '1px solid #d5dee5'; d.firstChild.style.cssText = 'cursor:pointer;padding:12px 0;font-weight:600';
+        var d = el('details', {}, [el('summary', { text: label(p) + ' (' + here.length + ')' })]);
         here.forEach(function (s) {
           var h = el('h4', { text: NAME[s.service] + ' in ' + label(p) }), box = el('article', {}, [h, el('p', { text: [s.date_label ? s.date_label + '.' : '', s.body].join(' ').trim() }), s.review_text ? el('p', { text: 'Customer review: \u201c' + s.review_text + '\u201d' }) : null]);
-          h.style.cssText = 'font-size:1.05em;margin:0 0 4px'; box.style.cssText = 'padding:0 0 18px;max-width:75ch'; box.querySelectorAll('p').forEach(function (x) { x.style.margin = '0 0 6px'; }); d.appendChild(box);
+          h.style.cssText = 'font-size:1.05em;margin:0 0 4px'; box.querySelectorAll('p').forEach(function (x) { x.style.margin = '0 0 6px'; }); d.appendChild(box);
         });
         all.appendChild(d);
       });
@@ -335,13 +381,16 @@
         if (picked && !byId(picked)) picked = null;
         // Links that people saved from the old map.
         try {
-          var q = new URLSearchParams(asked), job = q.get('jobId'), town = (q.get('rwlLocation') || '').split(',')[0].trim().toLowerCase();
+          var q = new URLSearchParams(asked), job = q.get('jobId'), town = (q.get('town') || q.get('rwlLocation') || '').split(',')[0].trim().toLowerCase();
           var s = job && d.stories.filter(function (x) { return x.old_id === job; })[0];
+          if (home) { s = null; town = ''; }
           if (s) { hit = s.id; picked = s.place_id; }
           else if (town) d.places.forEach(function (p) { if (p.name.toLowerCase() === town) picked = p.id; });
         } catch (e) {}
         filters(); pick(picked); words();
         if (hit) stories.scrollIntoView({ block: 'start' });
+        if (home) { var row = strip(d, root, reviewsPage); if (row) wrap.appendChild(row); }
+        else host.jgPick = function (id) { service = onlyService; kind = ''; filters(); pick(id || null); (id ? stories : wrap).scrollIntoView({ block: 'start', behavior: 'smooth' }); };
       }).catch(function (e) {
         console.warn('[jg-map]', e && e.message);
         side.textContent = ''; side.appendChild(el('p', { 'class': 'none', text: 'The job map could not load. Call us at ' + phone + '.' }));
@@ -353,15 +402,23 @@
 
   window.JGMap = { mount: mount, reviews: reviews, card: card, css: CSS, names: NAME, services: SERVICES };
   // The page keeps its own words until the jobs are here, and keeps them if they never come.
+  // The home page widget waits until a visitor comes near it, so it never slows the top of the page.
   function auto() {
     var q = function (x) { return Array.prototype.slice.call(document.querySelectorAll(x)); };
-    var maps = q('[data-jg-map]'), strips = q('[data-jg-reviews]');
-    if (!maps.length && !strips.length) return;
-    liveSource().load().then(function (d) {
-      var ready = { load: function () { return Promise.resolve(d); } };
-      maps.forEach(function (n) { if (!n.shadowRoot) mount(n, { source: ready }); });
-      strips.forEach(function (n) { if (!n.shadowRoot) reviews(n, { source: ready }); });
-    }).catch(function (e) { console.warn('[jg-map]', e && e.message); });
+    var maps = q('[data-jg-map]'), near = q('[data-jg-home],[data-jg-reviews]'), got = null;
+    dress();
+    function go(n) {
+      got = got || liveSource().load();
+      got.then(function (d) {
+        var ready = { load: function () { return Promise.resolve(d); } };
+        if (!n.shadowRoot) (n.hasAttribute('data-jg-reviews') ? reviews : mount)(n, { source: ready });
+      }).catch(function (e) { console.warn('[jg-map]', e && e.message); });
+    }
+    maps.forEach(go);
+    if (!near.length) return;
+    if (!window.IntersectionObserver) return near.forEach(go);
+    var eye = new IntersectionObserver(function (seen) { seen.forEach(function (x) { if (x.isIntersecting) { eye.unobserve(x.target); go(x.target); } }); }, { rootMargin: '900px' });
+    near.forEach(function (n) { eye.observe(n); });
   }
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', auto); else auto();
 })();
