@@ -145,14 +145,14 @@ async function syncAlbiContactsForActiveProject() {
   } catch (e) { key = null; }
   if (!key) {
     localStorage.removeItem(cacheKey);
-    console.warn('Skipping Albi sync — no MAILER_API_KEY available');
+    console.warn('Skipping Albi sync — not signed in with Google');
     return;
   }
 
   try {
     const r = await fetch('https://jg-albi-contact-sync.josh-70f.workers.dev/sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-API-Key': key },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
       body: JSON.stringify({ project_id: state.activeProjectId }),
     });
     const result = await r.json();

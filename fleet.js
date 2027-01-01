@@ -171,14 +171,10 @@
   var FLEET_MAIL_TO   = ['josh@jg-restoration.com', 'hannah@jg-restoration.com', 'lisa@jg-restoration.com'];
   var FLEET_MAIL_FROM = 'josh@jg-restoration.com';
   var FLEET_MAILER    = 'https://jg-platform-mailer.josh-70f.workers.dev/send';
-  var _fleetMailKey   = null;
 
+  // The verified Google sign-in. The mailer checks it; the email key stays on the server.
   async function mailerKey() {
-    if (_fleetMailKey) return _fleetMailKey;
-    var rows = await get('platform_settings?key=eq.mailer_api_key&select=value&limit=1');
-    if (!rows || !rows.length) return null;
-    _fleetMailKey = rows[0].value;
-    return _fleetMailKey;
+    return window.JGSession && JGSession.token ? JGSession.token() : null;
   }
 
   // Fire-and-forget. The underlying record is always written first, so a
@@ -190,7 +186,7 @@
       if (key) {
         await fetch(FLEET_MAILER, {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json', 'X-Mailer-Key': key },
+          headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
           body: JSON.stringify({
             from: FLEET_MAIL_FROM,
             to: FLEET_MAIL_TO.join(','),
@@ -201,7 +197,7 @@
           })
         });
       } else {
-        console.warn('[fleet] no mailer key — email skipped');
+        console.warn('[fleet] not signed in with Google — email skipped');
       }
     } catch (e) { console.warn('[fleet] alert email failed:', e.message); }
 

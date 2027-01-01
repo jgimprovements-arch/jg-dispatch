@@ -178,6 +178,10 @@
                  : { verified: false, email: pageEmail() };
       });
     },
+    // The verified sign-in itself, for JG's own email and contact services. Null if not signed in.
+    token: function () {
+      return currentSoon().then(function (s) { return s ? s.access_token : null; }, function () { return null; });
+    },
     signOut: function () { drop(KEY); drop(PENDING); }
   };
 

@@ -2,9 +2,9 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<script src="jg-session.js?v=1"></script>
+<script src="jg-session.js?v=2"></script>
 <script src="jg-ai.js?v=2"></script>
-<script src="jg-reviews.js?v=2"></script>
+<script src="jg-reviews.js?v=3"></script>
 
 <script src="jg-version-check.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -1783,20 +1783,13 @@ window.requestReviewFromProject = requestReviewFromProject;
 // Server-side mail sender that impersonates the logged-in PM via Gmail API
 // domain-wide delegation. Replaces Zapier MESSAGE_HOOK for transactional sends.
 //   Endpoint:  https://jg-platform-mailer.josh-70f.workers.dev/send
-//   Auth:      MAILER_API_KEY (from platform_settings) + Supabase active-employee check
+//   Auth:      the sender's verified Google sign-in, checked by the worker
 //   Scope:     Sender must be in worker's AUTHORIZED_SENDERS hardcoded list
 const MAILER_URL = 'https://jg-platform-mailer.josh-70f.workers.dev/send';
-let _mailerKeyCache = null;
+// The email key stays on the server. Pages prove who is asking with the verified
+// Google sign-in (jg-session.js), and the mailer checks it is an active employee.
 async function getMailerKey() {
-  if (_mailerKeyCache) return _mailerKeyCache;
-  if (!sb) return null;
-  const { data, error } = await sb.from('platform_settings').select('value').eq('key', 'mailer_api_key').single();
-  if (error || !data) {
-    console.error('[mailer] could not load API key:', error);
-    return null;
-  }
-  _mailerKeyCache = data.value;
-  return _mailerKeyCache;
+  return window.JGSession && JGSession.token ? JGSession.token() : null;
 }
 
 // Send mail via the platform mailer Worker.
@@ -1806,7 +1799,7 @@ async function getMailerKey() {
 // Returns: { ok, message_id, thread_id } on success, throws on failure.
 async function sendViaPlatformMailer(args) {
   const key = await getMailerKey();
-  if (!key) throw new Error('Mailer API key not configured');
+  if (!key) throw new Error('sign out and back in with Google first');
   // Everyone with platform access sends from ONE preferred identity (info@) so a
   // PM's personal address never needs to be an authorized sender — replies route
   // back to the actual PM via reply_to. BUT info@ only works once it's in the
@@ -1834,7 +1827,7 @@ async function sendViaPlatformMailer(args) {
     };
     const resp = await fetch(MAILER_URL, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-Mailer-Key': key },
+      headers: { 'Content-Type': 'application/json', 'Authorization': 'Bearer ' + key },
       body: JSON.stringify(payload),
     });
     let data = {};
@@ -14243,7 +14236,7 @@ async function enforceOnboardingGate() {
 <script src="rebuild-co.js?v=2026.11.16-co-manualsign-r1"></script>
 <script src="rebuild-messages.js?v=2026.08.03-r1"></script>
 <script src="rebuild-documents.js?v=2026.07.16-r3"></script>
-<script src="rebuild-relationships.js?v=2026.12.14-sync-r1"></script>
+<script src="rebuild-relationships.js?v=2027.01.01-r1"></script>
 <script src="rebuild-notifications.js?v=2026.05.24-r5"></script>
 <script src="rebuild-uploads.js?v=2026.07.16-r3"></script>
 </body>

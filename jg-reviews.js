@@ -80,11 +80,11 @@
   }
 
   async function sendEmail(c, to, msg, link) {
-    var k = await api("platform_settings?key=eq.mailer_api_key&select=value");
-    if (!k || !k[0]) throw new Error('Email is not set up on this login. Sign out and back in.');
+    var k = window.JGSession && JGSession.token ? await JGSession.token() : null;
+    if (!k) throw new Error('Email is not set up on this login. Sign out and back in.');
     var err;
     for (var i = 0; i < SENDERS.length; i++) {
-      var r = await fetch(MAILER, { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Mailer-Key': k[0].value }, body: JSON.stringify({
+      var r = await fetch(MAILER, { method: 'POST', headers: { 'Content-Type': 'application/json', Authorization: 'Bearer ' + k }, body: JSON.stringify({
         from: SENDERS[i], from_name: (c.sender_name ? c.sender_name + ' at ' : '') + 'JG Restoration', to: to,
         subject: 'How did we do on your project?', html: emailHtml(c, msg, link), text: msg + ' ' + link + '\n\n' + (c.sender_name || '') + '\nJG Restoration',
         reply_to: me().email || SENDERS[0] }) });
