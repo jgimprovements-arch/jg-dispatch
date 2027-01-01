@@ -8,7 +8,9 @@
   var esc = function (s) { return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
   var LEGAL = /\b(lawyers?|attorneys?|lawsuits?|litigation|sue|suing|sued|court|fraud\w*|legal action|lien|bbb|better business bureau|attorney general)\b/i;
   var low = function (r) { return r.stars ? r.stars <= 3 : r.recommends === false; };
-  var first = function (r) { var w = String(r.reviewer || '').trim().split(/\s+/)[0] || ''; return /^[A-ZÀ-Ý][a-zà-ÿ'’-]{1,20}$/.test(w) && !/^(the|a|google|user|local|guide|mr|mrs|ms|dr)$/i.test(w) ? w : ''; };
+  // A Facebook name can be a business page ("Magnetic Ink"), and nobody greets those by the first word.
+  var SHOP = /\d|&|\b(llc|inc|co|corp|company|ink|engravings?|handyman|hire|services?|construction|contract(or|ing)s?|builders?|homes?|repairs?|restoration|remodeling|plumbing|heating|electric|roofing|painting|flooring|cleaning|landscaping|realty|properties|rentals?|insurance|agency|group|team|shop|store|studios?|designs?|salon|bar|grill|cafe|farms?|auto|church|school|club|photography|solutions|enterprises|creations)\b/i;
+  var first = function (r) { var w = String(r.reviewer || '').trim().split(/\s+/)[0] || ''; if (r.source === 'Facebook' && SHOP.test(r.reviewer || '')) return ''; return /^[A-ZÀ-Ý][a-zà-ÿ'’-]{1,20}$/.test(w) && !/^(the|a|google|user|local|guide|mr|mrs|ms|dr)$/i.test(w) ? w : ''; };
   var day = function (t) { return t ? new Date(t).toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: 'numeric' }) : ''; };
   var clock = function (t) { return t ? new Date(t).toLocaleString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) : ''; };
 
@@ -54,7 +56,7 @@
     '.rv-top{display:flex;flex-wrap:wrap;gap:4px 14px;align-items:baseline}.rv-top b{font-size:17px;color:var(--navy)}.rv-stars{font-size:18px;letter-spacing:1px;color:#b35400;white-space:nowrap}.rv-stars i{font-style:normal;color:#b9c5d0}.rv-top .no{font-weight:700;color:#a32020}.rv-top .yes{font-weight:700;color:#1c6b3a}.rv-top small{font-size:14px;color:var(--soft)}' +
     '.rv-words{white-space:pre-wrap;overflow-wrap:anywhere;max-width:70ch}.rv-none{color:var(--soft)}.rv-ours{padding:12px 14px;border-radius:8px;background:#f1f6fb;white-space:pre-wrap;overflow-wrap:anywhere}.rv-ours b{display:block;font-size:14px;color:var(--navy)}' +
     '.rv-acts{display:flex;flex-wrap:wrap;gap:10px;align-items:center}.rv-flag,.rv-bad{padding:12px 14px;border-radius:8px;white-space:pre-line}.rv-flag{background:#fff3e6;border:1px solid #f0b98a}.rv-bad{background:#fdeeee;border:1px solid #e3a5a5;color:#7d1717}' +
-    '.rv-edit{display:grid;gap:10px}.rv-edit label{display:grid;gap:6px;font-weight:600}.rv textarea{width:100%;min-height:150px;padding:12px;border:1px solid #9fb0c0;border-radius:8px;font-size:16px;font-weight:400;line-height:1.5;resize:vertical}.rv-say{min-height:24px;font-size:15px;color:var(--soft)}.rv-say.err{color:#a32020}' +
+    '.rv-name{display:grid;gap:10px}.rv-name label{display:grid;gap:6px;font-weight:600;max-width:420px}.rv-name input{min-height:44px;padding:0 12px;border:1px solid #9fb0c0;border-radius:8px;font:inherit;font-size:16px;font-weight:400}.rv-edit{display:grid;gap:10px}.rv-edit label{display:grid;gap:6px;font-weight:600}.rv textarea{width:100%;min-height:150px;padding:12px;border:1px solid #9fb0c0;border-radius:8px;font-size:16px;font-weight:400;line-height:1.5;resize:vertical}.rv-say{min-height:24px;font-size:15px;color:var(--soft)}.rv-say.err{color:#a32020}' +
     '.rv-see{display:grid;gap:12px;padding:16px;border:2px solid var(--navy);border-radius:10px}.rv-see blockquote{margin:0;padding:12px 14px;border-radius:8px;background:#f1f4f7;white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.rv-empty{padding:28px 20px;border:1px dashed #9fb0c0;border-radius:10px;text-align:center;color:var(--soft)}.rv :focus-visible{outline:3px solid #1f8fd1;outline-offset:2px}' +
     '@media(max-width:600px){.rv-pill{margin-left:0}.rv-card{padding:14px}.rv-look{margin-left:0}.rv-bar label{flex:1 1 130px}.rv-tabs button{flex:1 1 auto;padding:0 10px}}';
@@ -73,7 +75,7 @@
     // To answer: anything that came in since the page was set up, and Google reviews from the last 90 days.
     function waiting(r) { return !r.gone_at && !closed(r) && (!r.old || !!r.reviewed_at && Date.now() - new Date(r.reviewed_at) < 90 * 864e5); }
     function inTab(r, tab) { return tab === 'all' || tab === 'todo' && waiting(r) || tab === 'done' && replied(r) || tab === 'none' && !replied(r) && !r.gone_at; }
-    // When it came in. Facebook gives no dates, so its older ones have none. A new one counts from the day it was found.
+    // When it came in. The daily Facebook check gets no dates, so a new one counts from the day it was found, and a few old ones have none.
     function when(r) { return r.reviewed_at || (r.old ? null : r.first_seen_at); }
     function pass(r) {
       return (!S.place || r.branch === S.place) && (!S.stars || (S.stars === 'low' ? low(r) : S.stars === 'high' ? !low(r) : r.stars === +S.stars));
@@ -92,12 +94,12 @@
       var many = function (n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); };
       var line = function (x, i) {
         return '<button type="button" class="rv-row" data-place="' + esc(x.p.id) + '" aria-pressed="' + (S.place === x.p.id) + '"><span class="rank">' + (i + 1) + '</span><span class="who"><b>' + esc(x.p.name) + '</b><small>' +
-          (x.g ? many(x.n, 'review') + ', ' + x.fresh + ' in the last 90 days, ' + x.said + ' replied to' : x.yes + ' of ' + x.n + ' recommend you' + (x.fresh ? ', ' + x.fresh + ' new' : '')) + '</small></span><span class="score">' +
+          (x.g ? many(x.n, 'review') + ', ' + x.fresh + ' in the last 90 days, ' + x.said + ' replied to' : x.yes + ' of ' + x.n + ' recommend you' + ', ' + x.fresh + ' in the last 90 days, ' + x.said + ' replied to') + '</small></span><span class="score">' +
           (x.g ? '<b>' + x.avg.toFixed(1) + '</b><i aria-hidden="true">★</i><span class="sr"> out of 5 stars</span>' : '<b>' + Math.round(100 * x.yes / x.n) + '%</b>') + '</span></button>';
       };
       var tot = goog.reduce(function (t, x) { t.n += x.n; t.sum += x.sum; return t; }, { n: 0, sum: 0 });
       return '<section class="rv-half"><h2>Google ratings</h2><p>' + (tot.n ? (tot.sum / tot.n).toFixed(1) + ' stars across ' + many(tot.n, 'review') : 'No reviews yet') + '</p>' + goog.map(line).join('') + '</section>' +
-        (face.length ? '<section class="rv-half"><h2>Facebook recommendations</h2><p>Facebook shares the newest 25 for each page, and no stars.</p>' + face.map(line).join('') + '</section>' : '');
+        (face.length ? '<section class="rv-half"><h2>Facebook recommendations</h2><p>Facebook shares up to 25 for each page, can leave some out, and gives no stars.</p>' + face.map(line).join('') + '</section>' : '');
     }
 
     function load() {
@@ -135,14 +137,14 @@
       box.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { S.tab = b.dataset.tab; S.show = 30; draw(); box.querySelector('[data-tab=' + S.tab + ']').focus(); }; });
       box.querySelector('#rv-trouble').innerHTML = S.notes.map(function (n) { return '<div class="rv-bad" role="alert"><b>' + esc(n.title) + '</b>\n' + esc(n.body) + '</div>'; }).join('');
       box.querySelector('#rv-when').textContent = S.desk.google_ok_at ? 'Google checked ' + clock(S.desk.google_ok_at) + (S.desk.facebook_ok_at ? '. Facebook checked ' + clock(S.desk.facebook_ok_at) + '.' : '.') : 'The first check hasn\'t come back yet.';
-      box.querySelector('#rv-hint').textContent = { all: 'Newest first.', todo: 'New reviews, and Google reviews from the last 90 days that still need an answer.', done: 'Replied on Google, or marked as answered by someone here.', none: 'No reply from us on record, older ones included. Facebook doesn\'t tell the platform which ones were answered there.' }[S.tab];
+      box.querySelector('#rv-hint').textContent = { all: 'Newest first.', todo: 'New reviews, and Google reviews from the last 90 days that still need an answer.', done: 'Replied on Google or Facebook, or marked as answered by someone here.', none: 'No reply from us on record, older ones included. The platform can\'t see new replies on Facebook, so press Already answered once you\'ve posted one there.' }[S.tab];
       var l = list(S.tab), at = box.querySelector('#rv-list'), held = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-id]');
       if (held && held.querySelector('textarea') === document.activeElement) held = held.dataset.id; else held = '';
       var n = S.show; if (S.want) { var i = l.map(function (r) { return r.id; }).indexOf(S.want); if (i >= n) n = S.show = i + 1; }
       // Cards someone is typing in stay as they are.
       var keep = held ? at.querySelector('[data-id="' + CSS_escape(held) + '"]') : null; at.textContent = '';
       l.slice(0, n).forEach(function (r, i) {
-        if (!when(r) && (!i || when(l[i - 1]))) { var h = document.createElement('p'); h.className = 'rv-split'; h.textContent = 'Facebook gives no dates for these, so they come last, in Facebook\'s own order.'; at.appendChild(h); }
+        if (!when(r) && (!i || when(l[i - 1]))) { var h = document.createElement('p'); h.className = 'rv-split'; h.textContent = 'Facebook shows no name or date for these, so they come last.'; at.appendChild(h); }
         at.appendChild(keep && r.id === held ? keep : card(r));
       });
       if (keep && at.contains(keep)) keep.querySelector('textarea').focus();
@@ -162,7 +164,7 @@
         '<span class="rv-pill ' + (replied(r) ? 'yes">' + (r.reply ? 'Replied' : 'Answered') + (r.reply ? r.reply_at ? ' ' + day(r.reply_at) : '' : r.done_at ? ' ' + day(r.done_at) : '') : moving(r) ? 'due">Reply on its way' : waiting(r) ? 'due">Waiting for a reply' : '">No reply' + (g ? '' : ' on record')) + '</span></div>';
       h += r.body ? '<p class="rv-words">' + esc(r.body) + '</p>' : '<p class="rv-none">No words, only a rating.</p>';
       if (!replied(r) && LEGAL.test(r.body || '')) h += '<p class="rv-flag">This one mentions a legal matter. Talk to your attorney before anyone answers it.</p>';
-      if (r.reply) h += '<div class="rv-ours"><b>Your reply on Google' + (r.reply_at ? ', ' + day(r.reply_at) : '') + (/PENDING/i.test(r.reply_state || '') ? ' (Google is still checking it)' : '') + '</b>' + esc(r.reply) + '</div>';
+      if (r.reply) h += '<div class="rv-ours"><b>Your reply on ' + esc(r.source) + (r.reply_at ? ', ' + day(r.reply_at) : '') + (/PENDING/i.test(r.reply_state || '') ? ' (Google is still checking it)' : '') + '</b>' + esc(r.reply) + '</div>';
       if (r.edited_at && r.reply && r.reply_at && new Date(r.edited_at) > new Date(r.reply_at)) h += '<p class="rv-flag">They changed the review after you replied. Check that the reply still fits.</p>';
       if (r.done && !r.reply && !r.old) h += '<p class="rv-none">' + (r.done === 'answered' ? 'Marked as answered' : 'Marked as no reply needed') + (r.done_at ? ', ' + day(r.done_at) : '') + '.</p>';
       if (r.gone_at) h += '<p class="rv-none">No longer on Google.</p>';
@@ -187,9 +189,23 @@
           if (waiting(r)) add('No reply needed', mark('no_reply')); else if (r.done && !r.old) add('Put it back on the list', mark('back')); if (!g) add('Already answered', mark('answered'));
         }
       } else if (S.me.canPost && r.done && !r.reply) add('Put it back on the list', mark('back'));
+      // Facebook doesn't send who wrote it, so staff add the name they see on the page.
+      if (!g && S.me.canPost) add(r.reviewer ? 'Change the name' : 'Add the name', function () { el.replaceWith(namer(r)); var i = box.querySelector('[data-id="' + CSS_escape(r.id) + '"] input'); if (i) i.focus(); }, r.reviewer ? 'text' : '');
       out(); if (acts.childNodes.length) el.appendChild(acts); el.appendChild(note); return el;
     }
 
+    function namer(r) {
+      var el = card(r), f = document.createElement('form'), acts = el.querySelector('.rv-acts'); if (acts) acts.remove();
+      f.className = 'rv-name'; f.innerHTML = '<label>Name on Facebook<input maxlength="80" autocomplete="off" value="' + esc(r.reviewer || '') + '"></label><div class="rv-acts"><button class="rv-btn go">Save the name</button><a class="rv-btn" href="' + esc(r.link) + '" target="_blank" rel="noopener">Look on Facebook</a><button type="button" class="rv-btn text">Cancel</button></div><p class="rv-say" role="status">Only your staff see it here.</p>';
+      var b = f.querySelector('.go'), s = f.querySelector('.rv-say'), i = f.querySelector('input');
+      f.querySelector('.text').onclick = function () { el.replaceWith(card(r)); };
+      f.onsubmit = function (e) {
+        e.preventDefault(); if (b.disabled) return; var n = i.value.trim();
+        if (!n && !r.reviewer) { s.className = 'rv-say err'; s.textContent = 'Type the name first.'; i.focus(); return; }
+        b.disabled = true; io.name(r.id, n).then(load).then(draw).catch(function (x) { b.disabled = false; s.className = 'rv-say err'; s.textContent = x.message; });
+      };
+      el.appendChild(f); return el;
+    }
     function signature() { return S.me.owner ? 'Josh Greil, Owner' : 'JG Restoration'; }
     function draft(r, avoid) {
       var d = S.open[r.id]; if (!d || d.writing) return; d.writing = true; d.see = false; d.err = ''; swap(r);
