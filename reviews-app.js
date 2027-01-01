@@ -35,7 +35,10 @@
   }
   function tidy(t) { return String(t || '').trim().replace(/^["“]+|["”]+$/g, '').replace(/\s*[—–]\s*/g, ', ').replace(/\n{3,}/g, '\n\n').trim(); }
 
-  var CSS = '.rv{--navy:#0d2d5e;--orange:#e85d04;--ink:#16263b;--soft:#52657a;--line:#cdd7e1;color:var(--ink);display:grid;gap:16px;max-width:900px}' +
+  var CSS = '.rv{--navy:#0d2d5e;--orange:#e85d04;--ink:#16263b;--soft:#52657a;--line:#cdd7e1;color:var(--ink);display:grid;gap:16px;max-width:1000px}' +
+    '.rv-board{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start}.rv-half{display:grid;gap:8px;padding:16px;border:1px solid var(--line);border-radius:10px;background:#fff}.rv-half h2{margin:0;font-size:17px;line-height:1.3;color:var(--navy)}.rv-half p{margin:-4px 0 4px;font-size:14px;color:var(--soft)}' +
+    '.rv-row{display:grid;grid-template-columns:22px minmax(0,1fr) auto;gap:10px;align-items:center;width:100%;min-height:56px;padding:8px 10px;border:1px solid var(--line);border-radius:8px;background:#fff;text-align:left;cursor:pointer}.rv-row[aria-pressed=true]{border-color:var(--navy);box-shadow:inset 0 0 0 1px var(--navy);background:#f1f6fb}.rv-row .rank{color:var(--soft);font-weight:600}.rv-row .who b,.rv-row .who small{display:block}.rv-row small{font-size:14px;color:var(--soft)}.rv-row .score{white-space:nowrap;font-size:22px;color:var(--navy);font-variant-numeric:tabular-nums}.rv-row .score i{font-style:normal;font-size:18px;color:#b35400;margin-left:3px}.rv .sr{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}' +
+    '.rv-pill{margin-left:auto;padding:2px 12px;border-radius:99px;background:#e9eef3;color:#3d4f63;font-size:14px;font-weight:600;white-space:nowrap}.rv-pill.yes{background:#e3f2e8;color:#1c6b3a}.rv-pill.due{background:#fff3e6;color:#8a4b00}.rv-split{padding:10px 0 0;border-top:1px solid var(--line);color:var(--soft);font-size:15px}.rv-tabs button.due:not([aria-pressed=true]){border-color:#e85d04;background:#fff3e6}' +
     '.rv *{box-sizing:border-box;min-width:0}.rv button,.rv select,.rv textarea{font:inherit;color:inherit}.rv [hidden]{display:none!important}.rv p{margin:0}' +
     '.rv-tabs{display:flex;flex-wrap:wrap;gap:6px}.rv-tabs button{min-height:44px;padding:0 16px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font-size:15px}.rv-tabs button[aria-pressed=true]{background:var(--navy);border-color:var(--navy);color:#fff}' +
     '.rv-bar{display:flex;flex-wrap:wrap;gap:12px;align-items:end}.rv-bar label{display:grid;gap:4px;font-size:14px;font-weight:600}.rv select{min-height:44px;padding:0 12px;border:1px solid #9fb0c0;border-radius:8px;background:#fff;font-size:16px;font-weight:400}' +
@@ -48,27 +51,47 @@
     '.rv-edit{display:grid;gap:10px}.rv-edit label{display:grid;gap:6px;font-weight:600}.rv textarea{width:100%;min-height:150px;padding:12px;border:1px solid #9fb0c0;border-radius:8px;font-size:16px;font-weight:400;line-height:1.5;resize:vertical}.rv-say{min-height:24px;font-size:15px;color:var(--soft)}.rv-say.err{color:#a32020}' +
     '.rv-see{display:grid;gap:12px;padding:16px;border:2px solid var(--navy);border-radius:10px}.rv-see blockquote{margin:0;padding:12px 14px;border-radius:8px;background:#f1f4f7;white-space:pre-wrap;overflow-wrap:anywhere}' +
     '.rv-empty{padding:28px 20px;border:1px dashed #9fb0c0;border-radius:10px;text-align:center;color:var(--soft)}.rv :focus-visible{outline:3px solid #1f8fd1;outline-offset:2px}' +
-    '@media(max-width:600px){.rv-card{padding:14px}.rv-look{margin-left:0}.rv-bar label{flex:1 1 130px}.rv-tabs button{flex:1 1 auto;padding:0 10px}}';
+    '@media(max-width:600px){.rv-pill{margin-left:0}.rv-card{padding:14px}.rv-look{margin-left:0}.rv-bar label{flex:1 1 130px}.rv-tabs button{flex:1 1 auto;padding:0 10px}}';
 
   function start(host, io) {
-    var S = { all: [], replies: {}, posted: false, desk: null, notes: [], me: {}, tab: 'todo', place: '', stars: '', show: 30, open: {}, want: '', busy: {} }, timer = null;
+    var S = { all: [], replies: {}, posted: false, desk: null, notes: [], me: {}, tab: 'all', place: '', stars: '', show: 30, open: {}, want: '', busy: {} }, timer = null;
     host.innerHTML = '<style>' + CSS + '</style><div class="rv"><p id="rv-load" role="status">Loading reviews…</p></div>';
     var box = host.querySelector('.rv');
 
     function placeOf(r) { return (S.desk.places || []).filter(function (p) { return p.id === r.branch; })[0] || { name: r.branch, phone: '(920) 428-4200' }; }
     function last(r) { return S.replies[r.id]; }
     function moving(r) { var x = last(r); return !!x && /sending|taken/.test(x.status); }
-    function answered(r) { return !!r.reply || !!r.done; }
+    // Replied: a reply on Google, or someone said they answered it. Closed: that, or marked as no reply needed, which is not a reply.
+    function replied(r) { return !!r.reply || r.done === 'answered'; }
+    function closed(r) { return replied(r) || r.done === 'no_reply'; }
     // To answer: anything that came in since the page was set up, and Google reviews from the last 90 days.
-    function tabOf(r) { if (r.gone_at) return 'gone'; if (answered(r)) return 'done'; return !r.old || r.reviewed_at && Date.now() - new Date(r.reviewed_at) < 90 * 864e5 ? 'todo' : 'older'; }
+    function waiting(r) { return !r.gone_at && !closed(r) && (!r.old || !!r.reviewed_at && Date.now() - new Date(r.reviewed_at) < 90 * 864e5); }
+    function inTab(r, tab) { return tab === 'all' || tab === 'todo' && waiting(r) || tab === 'done' && replied(r) || tab === 'none' && !replied(r) && !r.gone_at; }
+    // When it came in. Facebook gives no dates, so its older ones have none. A new one counts from the day it was found.
+    function when(r) { return r.reviewed_at || (r.old ? null : r.first_seen_at); }
     function pass(r) {
       return (!S.place || r.branch === S.place) && (!S.stars || (S.stars === 'low' ? low(r) : S.stars === 'high' ? !low(r) : r.stars === +S.stars));
     }
     function list(tab) {
-      return S.all.filter(function (r) { return pass(r) && (tab === 'all' || tabOf(r) === tab); }).sort(function (a, b) {
-        if (tab === 'all' && answered(a) !== answered(b)) return answered(a) ? 1 : -1;
-        return new Date(b.reviewed_at || (b.old ? 0 : b.first_seen_at)) - new Date(a.reviewed_at || (a.old ? 0 : a.first_seen_at));
-      });
+      return S.all.filter(function (r) { return pass(r) && inTab(r, tab); }).sort(function (a, b) { return new Date(when(b) || 0) - new Date(when(a) || 0); });
+    }
+
+    // ---- The ratings board: one row for each Google profile, best first, then each Facebook page ----
+    function board() {
+      var rows = S.desk.places.map(function (p) {
+        var l = S.all.filter(function (r) { return r.branch === p.id && !r.gone_at; }), g = p.source === 'Google', sum = l.reduce(function (n, r) { return n + (r.stars || 0); }, 0);
+        return { p: p, g: g, n: l.length, sum: sum, avg: g && l.length ? sum / l.length : 0, yes: l.filter(function (r) { return r.recommends; }).length, said: l.filter(replied).length, fresh: l.filter(function (r) { return when(r) && Date.now() - new Date(when(r)) < 90 * 864e5; }).length };
+      }).filter(function (x) { return x.n; });
+      var goog = rows.filter(function (x) { return x.g; }).sort(function (a, b) { return b.avg - a.avg || b.n - a.n; }), face = rows.filter(function (x) { return !x.g; }).sort(function (a, b) { return b.yes / b.n - a.yes / a.n || b.n - a.n; });
+      var many = function (n, w) { return n + ' ' + w + (n === 1 ? '' : 's'); };
+      var line = function (x, i) {
+        return '<button type="button" class="rv-row" data-place="' + esc(x.p.id) + '" aria-pressed="' + (S.place === x.p.id) + '"><span class="rank">' + (i + 1) + '</span><span class="who"><b>' + esc(x.p.name) + '</b><small>' +
+          (x.g ? many(x.n, 'review') + ', ' + x.fresh + ' in the last 90 days, ' + x.said + ' replied to' : x.yes + ' of ' + x.n + ' recommend you' + (x.fresh ? ', ' + x.fresh + ' new' : '')) + '</small></span><span class="score">' +
+          (x.g ? '<b>' + x.avg.toFixed(1) + '</b><i aria-hidden="true">★</i><span class="sr"> out of 5 stars</span>' : '<b>' + Math.round(100 * x.yes / x.n) + '%</b>') + '</span></button>';
+      };
+      var tot = goog.reduce(function (t, x) { t.n += x.n; t.sum += x.sum; return t; }, { n: 0, sum: 0 });
+      return '<section class="rv-half"><h2>Google ratings</h2><p>' + (tot.n ? (tot.sum / tot.n).toFixed(1) + ' stars across ' + many(tot.n, 'review') : 'No reviews yet') + '</p>' + goog.map(line).join('') + '</section>' +
+        (face.length ? '<section class="rv-half"><h2>Facebook recommendations</h2><p>Facebook shares the newest 25 for each page, and no stars.</p>' + face.map(line).join('') + '</section>' : '');
     }
 
     function load() {
@@ -79,7 +102,7 @@
     }
 
     function frame() {
-      box.innerHTML = '<div id="rv-trouble"></div><div class="rv-tabs" role="group" aria-label="Which reviews"></div><div class="rv-bar">' +
+      box.innerHTML = '<div id="rv-trouble"></div><div class="rv-board" id="rv-board" aria-label="Ratings by location. Press one to see only its reviews."></div><div class="rv-tabs" role="group" aria-label="Which reviews"></div><div class="rv-bar">' +
         '<label>Location<select id="rv-place"><option value="">All locations</option>' + S.desk.places.map(function (p) { return '<option value="' + esc(p.id) + '">' + esc((p.source === 'Google' ? 'Google: ' : 'Facebook: ') + p.name) + '</option>'; }).join('') + '</select></label>' +
         '<label>Rating<select id="rv-stars"><option value="">All ratings</option><option value="low">1 to 3 stars, or not recommended</option><option value="high">4 and 5 stars, or recommended</option><option value="5">5 stars</option><option value="4">4 stars</option><option value="3">3 stars</option><option value="2">2 stars</option><option value="1">1 star</option></select></label>' +
         '<div class="rv-look"><span id="rv-when"></span><button type="button" class="rv-btn" id="rv-now">Check now</button></div></div><p class="rv-say" id="rv-hint"></p><div id="rv-list" class="rv" style="max-width:none"></div><button type="button" class="rv-btn" id="rv-more" style="justify-self:center">Show more</button>';
@@ -99,18 +122,23 @@
     }
 
     function draw() {
-      var TABS = [['todo', 'To answer'], ['older', 'Older, no reply'], ['done', 'Answered'], ['all', 'All']];
-      box.querySelector('.rv-tabs').innerHTML = TABS.map(function (t) { return '<button type="button" data-tab="' + t[0] + '" aria-pressed="' + (S.tab === t[0]) + '">' + t[1] + ' (' + list(t[0]).length + ')</button>'; }).join('');
+      var TABS = [['all', 'All'], ['todo', 'To answer'], ['done', 'Replied'], ['none', 'No reply']];
+      box.querySelector('#rv-board').innerHTML = board();
+      box.querySelectorAll('[data-place]').forEach(function (b) { b.onclick = function () { S.place = S.place === b.dataset.place ? '' : b.dataset.place; S.show = 30; box.querySelector('#rv-place').value = S.place; draw(); box.querySelector('[data-place="' + b.dataset.place + '"]').focus(); }; });
+      box.querySelector('.rv-tabs').innerHTML = TABS.map(function (t) { return '<button type="button" data-tab="' + t[0] + '" aria-pressed="' + (S.tab === t[0]) + '"' + (t[0] === 'todo' && list('todo').length ? ' class="due"' : '') + '>' + t[1] + ' (' + list(t[0]).length + ')</button>'; }).join('');
       box.querySelectorAll('[data-tab]').forEach(function (b) { b.onclick = function () { S.tab = b.dataset.tab; S.show = 30; draw(); box.querySelector('[data-tab=' + S.tab + ']').focus(); }; });
       box.querySelector('#rv-trouble').innerHTML = S.notes.map(function (n) { return '<div class="rv-bad" role="alert"><b>' + esc(n.title) + '</b>\n' + esc(n.body) + '</div>'; }).join('');
       box.querySelector('#rv-when').textContent = S.desk.google_ok_at ? 'Google checked ' + clock(S.desk.google_ok_at) + (S.desk.facebook_ok_at ? '. Facebook checked ' + clock(S.desk.facebook_ok_at) + '.' : '.') : 'The first check hasn\'t come back yet.';
-      box.querySelector('#rv-hint').textContent = { todo: 'New reviews, and Google reviews from the last 90 days without a reply.', older: 'Reviews from before that, still without a reply. Facebook gives no dates and doesn\'t say which ones were answered there.', done: 'Answered on Google, or marked by someone here.', all: 'Everything, unanswered first.' }[S.tab];
+      box.querySelector('#rv-hint').textContent = { all: 'Newest first.', todo: 'New reviews, and Google reviews from the last 90 days that still need an answer.', done: 'Replied on Google, or marked as answered by someone here.', none: 'No reply from us on record, older ones included. Facebook doesn\'t tell the platform which ones were answered there.' }[S.tab];
       var l = list(S.tab), at = box.querySelector('#rv-list'), held = document.activeElement && document.activeElement.closest && document.activeElement.closest('[data-id]');
       if (held && held.querySelector('textarea') === document.activeElement) held = held.dataset.id; else held = '';
       var n = S.show; if (S.want) { var i = l.map(function (r) { return r.id; }).indexOf(S.want); if (i >= n) n = S.show = i + 1; }
       // Cards someone is typing in stay as they are.
       var keep = held ? at.querySelector('[data-id="' + CSS_escape(held) + '"]') : null; at.textContent = '';
-      l.slice(0, n).forEach(function (r) { at.appendChild(keep && r.id === held ? keep : card(r)); });
+      l.slice(0, n).forEach(function (r, i) {
+        if (!when(r) && (!i || when(l[i - 1]))) { var h = document.createElement('p'); h.className = 'rv-split'; h.textContent = 'Facebook gives no dates for these older ones, so they come last.'; at.appendChild(h); }
+        at.appendChild(keep && r.id === held ? keep : card(r));
+      });
       if (keep && at.contains(keep)) keep.querySelector('textarea').focus();
       if (!l.length) at.innerHTML = '<p class="rv-empty">' + (S.tab === 'todo' && !S.place && !S.stars ? 'Nothing is waiting for a reply.' : 'No reviews here. Try another tab, location or rating.') + '</p>';
       box.querySelector('#rv-more').hidden = l.length <= n;
@@ -122,16 +150,17 @@
 
     function card(r) {
       var el = document.createElement('article'), p = placeOf(r), x = last(r), g = r.source === 'Google', bad = low(r), d = S.open[r.id];
-      el.className = 'rv-card' + (bad && !answered(r) ? ' low' : ''); el.dataset.id = r.id;
+      el.className = 'rv-card' + (bad && waiting(r) ? ' low' : ''); el.dataset.id = r.id;
       var score = g ? '<span class="rv-stars" role="img" aria-label="' + r.stars + ' out of 5 stars">' + '★'.repeat(r.stars) + '<i>' + '★'.repeat(5 - r.stars) + '</i></span>' : r.recommends === false ? '<span class="no">Doesn\'t recommend you</span>' : '<span class="yes">Recommends you</span>';
-      var h = '<div class="rv-top">' + score + '<h2 tabindex="-1" style="margin:0;font-size:17px;line-height:1.3"><b>' + esc(r.reviewer || (g ? 'Google user' : 'Facebook user')) + '</b></h2><small>' + esc(r.source + ', ' + p.name) + (r.reviewed_at ? ', ' + day(r.reviewed_at) : !r.old ? ', found ' + day(r.first_seen_at) : '') + (r.edited_at ? ', changed ' + day(r.edited_at) : '') + '</small></div>';
+      var h = '<div class="rv-top">' + score + '<h2 tabindex="-1" style="margin:0;font-size:17px;line-height:1.3"><b>' + esc(r.reviewer || (g ? 'Google user' : 'Facebook user')) + '</b></h2><small>' + esc(r.source + ', ' + p.name) + (r.reviewed_at ? ', ' + day(r.reviewed_at) : !r.old ? ', found ' + day(r.first_seen_at) : '') + (r.edited_at ? ', changed ' + day(r.edited_at) : '') + '</small>' +
+        '<span class="rv-pill ' + (replied(r) ? 'yes">' + (r.reply ? 'Replied' : 'Answered') + (r.reply ? r.reply_at ? ' ' + day(r.reply_at) : '' : r.done_at ? ' ' + day(r.done_at) : '') : moving(r) ? 'due">Reply on its way' : waiting(r) ? 'due">Waiting for a reply' : '">No reply' + (g ? '' : ' on record')) + '</span></div>';
       h += r.body ? '<p class="rv-words">' + esc(r.body) + '</p>' : '<p class="rv-none">No words, only a rating.</p>';
-      if (!answered(r) && LEGAL.test(r.body || '')) h += '<p class="rv-flag">This one mentions a legal matter. Talk to your attorney before anyone answers it.</p>';
+      if (!replied(r) && LEGAL.test(r.body || '')) h += '<p class="rv-flag">This one mentions a legal matter. Talk to your attorney before anyone answers it.</p>';
       if (r.reply) h += '<div class="rv-ours"><b>Your reply on Google' + (r.reply_at ? ', ' + day(r.reply_at) : '') + (/PENDING/i.test(r.reply_state || '') ? ' (Google is still checking it)' : '') + '</b>' + esc(r.reply) + '</div>';
       if (r.edited_at && r.reply && r.reply_at && new Date(r.edited_at) > new Date(r.reply_at)) h += '<p class="rv-flag">They changed the review after you replied. Check that the reply still fits.</p>';
-      if (r.done) h += '<p class="rv-none">' + (r.done === 'answered' ? 'Marked as answered' : 'Marked as no reply needed') + (r.done_at ? ', ' + day(r.done_at) : '') + '.</p>';
+      if (r.done && !r.reply && !r.old) h += '<p class="rv-none">' + (r.done === 'answered' ? 'Marked as answered' : 'Marked as no reply needed') + (r.done_at ? ', ' + day(r.done_at) : '') + '.</p>';
       if (r.gone_at) h += '<p class="rv-none">No longer on Google.</p>';
-      if (!answered(r) && !r.gone_at) {
+      if (!replied(r) && !r.gone_at) {
         if (moving(r)) h += '<p class="rv-flag" role="status">Sent to Google, which checks a reply before it shows. This can take a few minutes, and you can leave this page.</p>';
         else if (x && x.status === 'unsure') h += '<div class="rv-bad" role="alert">' + esc('The reply may or may not be on Google. ' + (x.error || '') + ' Look there before you send it again.') + '</div>';
         else if (x && x.status === 'failed') h += '<div class="rv-bad" role="alert">' + esc('The last reply did not go out. ' + (x.error || '')) + '</div>';
@@ -144,14 +173,14 @@
       var note = document.createElement('p'); note.className = 'rv-say'; note.setAttribute('role', 'status'); note.hidden = true;
       var say = function (t, err) { note.textContent = t; note.className = 'rv-say' + (err ? ' err' : ''); note.hidden = !t; };
 
-      if (S.me.canPost && !answered(r) && !r.gone_at && !moving(r)) {
+      if (S.me.canPost && !replied(r) && !r.gone_at && !moving(r)) {
         if (x && x.status === 'unsure') { add('I looked, it isn\'t there', mark('retry')); add('It is there', mark('answered')); }
         else if (d) { el.appendChild(editor(r, p, d)); return el; }
         else {
-          add('Write a reply', function () { S.open[r.id] = { text: '' }; swap(r); draft(r); }, 'go');
-          add('No reply needed', mark('no_reply')); if (!g) add('Already answered', mark('answered'));
+          add('Auto-write a reply', function () { S.open[r.id] = { text: '' }; swap(r); draft(r); }, 'go');
+          if (waiting(r)) add('No reply needed', mark('no_reply')); else if (r.done && !r.old) add('Put it back on the list', mark('back')); if (!g) add('Already answered', mark('answered'));
         }
-      } else if (S.me.canPost && r.done) add('Put it back on the list', mark('back'));
+      } else if (S.me.canPost && r.done && !r.reply) add('Put it back on the list', mark('back'));
       out(); if (acts.childNodes.length) el.appendChild(acts); el.appendChild(note); return el;
     }
 
@@ -204,7 +233,7 @@
     // A link from an alert email opens that review.
     function jump() {
       var id = ''; try { id = decodeURIComponent(location.hash.replace(/^#(reviews\/?)?/, '')); } catch (e) {}
-      var r = S.all.filter(function (x) { return x.id === id; })[0]; if (!r) return; S.place = S.stars = ''; S.tab = tabOf(r) === 'gone' ? 'all' : tabOf(r); S.want = id;
+      var r = S.all.filter(function (x) { return x.id === id; })[0]; if (!r) return; S.place = S.stars = ''; S.tab = 'all'; S.want = id;
       box.querySelector('#rv-place').value = box.querySelector('#rv-stars').value = '';
     }
     load().then(function () { frame(); jump(); draw(); addEventListener('hashchange', function () { jump(); draw(); }); })
