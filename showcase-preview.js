@@ -42,7 +42,7 @@
     host.querySelectorAll('.set button').forEach(function (b) { b.onclick = function () {
       if (b.dataset.k === 'page') { if (page !== b.dataset.v) { page = b.dataset.v; frame.src = PAGES[page][1]; } } else { size = b.dataset.v; scale(); setTimeout(aim, 60); } marks();
     }; });
-    addEventListener('resize', scale); marks(); scale(); frame.src = PAGES[page][1];
+    new ResizeObserver(scale).observe(stage); marks(); scale(); frame.src = PAGES[page][1];
     return { show: scale };
   }
   window.JGPreview = { start: start };
