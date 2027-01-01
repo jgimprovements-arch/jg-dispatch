@@ -124,7 +124,7 @@
   // Customer reviews side by side. A press opens the whole review and our reply.
   function strip(d, root, allReviews) {
     var names = {}; d.places.forEach(function (p) { names[p.id] = p.name + ', WI'; });
-    var list = d.stories.filter(function (s) { return s.review_text && s.review_text.length > 40; }).slice(0, 20);
+    var list = d.stories.filter(function (s) { return s.review_stars && s.review_text && s.review_text.length > 40; }).slice(0, 20);
     if (!list.length) return null;
     var box = el('dialog', { 'aria-label': 'Customer review' });
     box.addEventListener('click', function (e) { if (e.target === box) box.close(); });
