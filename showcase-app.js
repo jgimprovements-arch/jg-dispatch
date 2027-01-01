@@ -290,6 +290,8 @@
         var seen = {}; return [].concat.apply([], l).filter(function (x) { return !seen[x.id] && (seen[x.id] = 1); }).sort(function (x, y) { return x.sent_at < y.sent_at ? 1 : -1; });
       });
     }
+    // Albi stages where the work isn't done, was lost, or is in dispute.
+    var early = /^(new|estimate|signed|wait|inspect|wo sched|down payment|lost|cancel)|hold|attorney/i;
     var shortDay = function (t) { var x = new Date(t); return x.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: x.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
     function askedText(x, d) { return 'Asked ' + shortDay(x.sent_at) + ' by ' + (x.sender_name || 'JG') + (same(x.ref, d.job_ref) ? '' : ' on their other job, ' + x.ref) + (x.verified ? '. They left a review.' : x.opened ? '. They opened the link.' : '. Not opened yet.') + (x.resend_count ? ' Sent again ' + shortDay(x.last_sent_at) + '.' : ''); }
     // A review already on this job. Matched by staff or by the words, not a guess from the name.
@@ -304,7 +306,7 @@
       if (!d.job_ref) return line('!Request Review', 'Pick the job first, so this goes to the right customer.');
       var has = reviewOn(d); if (has) return line('', '⭐ ' + has);
       if (d.job_check) return line('!Request Review', 'Confirm the match first, so this goes to the right customer.');
-      var named = S.reviews.filter(function (x) { return same(x.reviewer, d.customer); })[0], hint = named ? 'A ' + named.stars + ' star Google review from ' + shortDay(named.reviewed_at) + ' has this customer\'s name. Check it before you ask.' : d.sensitive ? 'This was marked as a sensitive job. Think about whether to ask.' : '';
+      var named = S.reviews.filter(function (x) { return same(x.reviewer, d.customer); })[0], hint = named ? 'A ' + named.stars + ' star Google review from ' + shortDay(named.reviewed_at) + ' has this customer\'s name. Check it before you ask.' : d.sensitive ? 'This was marked as a sensitive job. Think about whether to ask.' : early.test((jobFor(d) || {}).stage || '') ? 'Albi has this job as ' + jobFor(d).stage + '. Check that the time is right before you ask.' : '';
       line('Request Review', said || hint, bad); var turn = S.askTurn = (S.askTurn || 0) + 1;
       askedBefore(d, jobFor(d)).then(function (l) {
         if (S.cur !== d || S.askTurn !== turn || !l.length || !$('#sc-ask')) return;
