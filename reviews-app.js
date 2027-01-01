@@ -73,7 +73,7 @@
       return (!S.place || r.branch === S.place) && (!S.stars || (S.stars === 'low' ? low(r) : S.stars === 'high' ? !low(r) : r.stars === +S.stars));
     }
     function list(tab) {
-      return S.all.filter(function (r) { return pass(r) && inTab(r, tab); }).sort(function (a, b) { return new Date(when(b) || 0) - new Date(when(a) || 0); });
+      return S.all.filter(function (r) { return pass(r) && inTab(r, tab); }).sort(function (a, b) { return new Date(when(b) || 0) - new Date(when(a) || 0) || new Date(b.first_seen_at) - new Date(a.first_seen_at); });
     }
 
     // ---- The ratings board: one row for each Google profile, best first, then each Facebook page ----
@@ -136,7 +136,7 @@
       // Cards someone is typing in stay as they are.
       var keep = held ? at.querySelector('[data-id="' + CSS_escape(held) + '"]') : null; at.textContent = '';
       l.slice(0, n).forEach(function (r, i) {
-        if (!when(r) && (!i || when(l[i - 1]))) { var h = document.createElement('p'); h.className = 'rv-split'; h.textContent = 'Facebook gives no dates for these older ones, so they come last.'; at.appendChild(h); }
+        if (!when(r) && (!i || when(l[i - 1]))) { var h = document.createElement('p'); h.className = 'rv-split'; h.textContent = 'Facebook gives no dates for these, so they come last, in Facebook\'s own order.'; at.appendChild(h); }
         at.appendChild(keep && r.id === held ? keep : card(r));
       });
       if (keep && at.contains(keep)) keep.querySelector('textarea').focus();
