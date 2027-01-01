@@ -33,7 +33,7 @@ main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font
   <div id="jg-login-err" style="font-size:14px;color:#a32020;margin-top:12px;min-height:20px"></div>
 </div></div>
 <script src="jg-map.js?v=1"></script>
-<script src="showcase-app.js?v=2"></script>
+<script src="showcase-app.js?v=3"></script>
 <script>
 var SB = 'https://nuykvchgecpiuikoerze.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s', H = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
 var $ = function (id) { return document.getElementById(id); }, started = false;
@@ -43,19 +43,19 @@ function api(path, method, body, prefer) {
     return r.text().then(function (t) { var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) {} if (!r.ok) throw new Error((d && d.message) || 'That did not save. Please try again.'); return d; });
   });
 }
-var FIELDS = ['job_ref', 'service', 'place_id', 'year', 'month', 'notes', 'body', 'photos', 'property', 'featured', 'review_text', 'review_stars', 'reply_text', 'post', 'sensitive', 'archived'];
-function row(d) { var o = {}; FIELDS.forEach(function (k) { o[k] = d[k] === '' || d[k] === undefined ? null : d[k]; }); o.photos = d.photos || []; o.sensitive = !!d.sensitive; o.featured = !!d.featured; o.archived = !!d.archived; return o; }
+var FIELDS = ['job_ref', 'customer', 'service', 'place_id', 'year', 'month', 'notes', 'body', 'photos', 'property', 'featured', 'review_text', 'review_stars', 'reply_text', 'post', 'sensitive', 'archived'];
+function row(d) { var o = {}; FIELDS.forEach(function (k) { o[k] = d[k] === '' || d[k] === undefined ? null : d[k]; }); o.photos = d.photos || []; o.sensitive = !!d.sensitive; o.featured = !!d.featured; o.archived = !!d.archived; o.job_check = !!d.job_check; return o; }
 function one(x) { if (!x || !x[0]) throw new Error('That did not save. Sign out, sign back in and try again.'); return x[0]; }
 function upload(blob) {
   var path = crypto.randomUUID() + '.jpg';
   return fetch(SB + '/storage/v1/object/showcase-drafts/' + path, { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'image/jpeg' }, body: blob }).then(function (r) { if (!r.ok) throw new Error('The photo did not upload. Please try again.'); return { path: path, alt: '' }; });
 }
-// Albi's own job list, the same one the Dispatch board loads. Nothing from it is saved here.
+// Albi's own job list, the same one the Dispatch board loads. Only a job's name and customer are saved, in the staff-only drafts table.
 var ALBI = 'https://jg-albi-proxy.josh-70f.workers.dev';
-function albi(page, got, since) {
+function albi(page, got, since, max) {
   return fetch(ALBI + '?pageSize=50&page=' + page).then(function (r) { if (!r.ok) throw new Error('Albi did not answer.'); return r.json(); }).then(function (d) {
     var list = Array.isArray(d) ? d : d.data || d.results || d.projects || d.items || d.Items || []; got = got.concat(list);
-    var last = list[list.length - 1]; return list.length < 50 || page >= 40 || String(last.createdAt || '') < since ? got.filter(function (p) { return String(p.createdAt || '') >= since; }) : albi(page + 1, got, since);
+    var last = list[list.length - 1]; return list.length < 50 || page >= (max || 40) || String(last.createdAt || '') < since ? got.filter(function (p) { return String(p.createdAt || '') >= since; }) : albi(page + 1, got, since, max);
   });
 }
 // Photos wait in a folder only staff can open. Publishing copies them to the public one, and taking a job down removes them again.
@@ -72,6 +72,7 @@ function copyOut(p) {
 function wipe(folder, list) { return list.length ? fetch(SB + '/storage/v1/object/' + folder, { method: 'DELETE', headers: H, body: JSON.stringify({ prefixes: list.map(function (p) { return p.path; }) }) }) : Promise.resolve(); }
 var io = {
   backlog: function () { var y = new Date(); y.setFullYear(y.getFullYear() - 1); return albi(1, [], y.toISOString()); },
+  olderJobs: function () { return albi(1, [], '2018', 120); },
   reviews: function () { return api('/rest/v1/showcase_reviews?select=*&order=reviewed_at.desc&limit=1000'); },
   setReview: function (id, c) { return api('/rest/v1/showcase_reviews?id=eq.' + encodeURIComponent(id), 'PATCH', c, 'return=representation').then(one); },
   // Photos staff already uploaded to this job in the platform.

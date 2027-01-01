@@ -81,7 +81,7 @@
     '.sc-cols{display:grid;grid-template-columns:minmax(0,1fr);gap:20px}' +
     '.sc h2{margin:0;font-size:22px;line-height:1.2;color:var(--navy)}.sc h3{margin:0;font-size:17px;color:var(--navy)}' +
     '.sc-list{display:grid;gap:8px;align-content:start}.sc-item{display:grid;gap:2px;width:100%;flex:none;text-align:left;padding:12px 14px;min-height:56px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer}' +
-    '.sc-item[aria-current=true]{background:var(--navy);border-color:var(--navy);color:#fff}.sc-item small{font-size:14px;color:var(--soft)}.sc-item[aria-current=true] small{color:#d5e2f2}' +
+    '.sc-item[aria-current=true]{background:var(--navy);border-color:var(--navy);color:#fff}.sc-item small{font-size:14px;color:var(--soft)}.sc-item span{font-weight:600}.sc .job{font-size:14px;font-weight:500;color:var(--ink)}.sc-item[aria-current=true] .job{color:#fff}.chk{display:inline-block;margin-left:4px;padding:0 8px;border-radius:99px;background:#fff3e6;color:#8a4b00;font-size:13px}.sc h2 span,.sc h2 small{display:block}.sc h2 small{font-size:15px;font-weight:500;line-height:1.5;color:var(--soft)}.sc h2 .job{color:var(--ink)}.sc-from .warn{color:#8a4b00}.sc-item[aria-current=true] small{color:#d5e2f2}' +
     '.sc-tabs{display:flex;flex-wrap:wrap;gap:6px}.sc-tabs button{flex:1 1 auto;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;background:#fff;cursor:pointer;font-size:14px}.sc-tabs button[aria-pressed=true]{background:var(--navy);color:#fff;border-color:var(--navy)}.sc-items{display:flex;flex-direction:column;gap:8px;max-height:420px;overflow-y:auto;padding:3px}' +
     '.sc-hold{background:#fff3e6;border:1px solid #f0b98a;border-radius:8px;padding:14px;display:grid;gap:10px;justify-items:start}.sc-hold p{margin:0}' +
     '.sc-form{display:grid;gap:18px;background:#fff;border:1px solid var(--line);border-radius:10px;padding:20px}' +
@@ -106,14 +106,18 @@
     var box = host.querySelector('.sc'), $ = function (q) { return box.querySelector(q); };
     var placeOf = function (id) { return S.places.filter(function (p) { return p.id === id; })[0]; };
     var title = function (d) { return (JGMap.names[d.service] || 'New story') + (placeOf(d.place_id) ? ', ' + placeOf(d.place_id).name : ''); };
-    var blank = function () { var n = new Date(); return { id: null, status: 'draft', service: '', place_id: '', year: n.getFullYear(), month: n.getMonth() + 1, notes: '', body: '', photos: [], review_text: '', review_stars: null, post: '', sensitive: false, job_ref: '', property: 'home', featured: false, reply_text: '', hold_reason: null }; };
+    // Staff only. None of this is in toPublic, the social post or the write-up request.
+    var whoOf = function (d) { return d.customer || (d.job_ref ? 'Name not loaded' : 'No Albi match'); };
+    var jobOf = function (d) { return d.job_ref ? (/^\d+$/.test(d.job_ref) ? 'Job ' : '') + d.job_ref : ''; };
+    var fullOf = function (d) { return [whoOf(d), jobOf(d), d.job_check ? 'Check match' : ''].filter(Boolean).join(', '); };
+    var blank = function () { var n = new Date(); return { id: null, status: 'draft', service: '', place_id: '', year: n.getFullYear(), month: n.getMonth() + 1, notes: '', body: '', photos: [], review_text: '', review_stars: null, post: '', sensitive: false, job_ref: '', customer: '', job_check: false, property: 'home', featured: false, reply_text: '', hold_reason: null }; };
     var V = { tab: 'draft', find: '', max: 30 };
     var TABS = [['new', 'New from Albi'], ['draft', 'Ready'], ['hold', 'To decide'], ['live', 'On the map'], ['reviews', 'Reviews'], ['skip', 'Skipped']].filter(function (t) { return (t[0] !== 'new' || io.backlog) && (t[0] !== 'reviews' || io.reviews); });
     var tabOf = function (d) { return d.status === 'live' ? 'live' : d.archived ? 'skip' : d.hold_reason ? 'hold' : 'draft'; };
-    var albiOf = function (d) { var n = num(d && d.job_ref); return n ? S.albi.filter(function (a) { return a.num === n; })[0] : null; };
+    var albiOf = function (d) { var n = num(d && d.job_ref); return n ? S.albi.filter(function (a) { return a.ref === d.job_ref; })[0] || S.albi.filter(function (a) { return a.num === n; })[0] : null; };
     // Jobs in Albi that nobody has written up or skipped yet, newest first.
     var fresh = function () { var seen = {}; S.drafts.forEach(function (d) { seen[num(d.job_ref)] = 1; }); return S.albi.filter(function (a) { return a.num && !a.out && !seen[a.num]; }); };
-    var startJob = function (a) { return Object.assign(blank(), { job_ref: a.ref, service: a.service, place_id: a.place_id, year: a.year, month: a.month, sensitive: a.sensitive }); };
+    var startJob = function (a) { return Object.assign(blank(), { job_ref: a.ref, customer: a.who, service: a.service, place_id: a.place_id, year: a.year, month: a.month, sensitive: a.sensitive }); };
 
     Promise.all([io.places(), io.drafts(), io.me ? io.me() : { canPublish: true }]).then(function (d) {
       S.places = d[0].filter(function (p) { return p.id !== 'wisconsin'; }).sort(function (a, b) { return a.name < b.name ? -1 : 1; }); S.drafts = d[1]; S.canPublish = d[2].canPublish !== false;
@@ -214,10 +218,10 @@
     }
     function items() {
       if (V.tab === 'new' || V.tab === 'reviews') return others();
-      var list = S.drafts.filter(function (d) { return tabOf(d) === V.tab && (!V.find || (title(d) + ' ' + (d.job_ref || '') + ' ' + (d.hold_reason || '') + ' ' + (d.year || '')).toLowerCase().indexOf(V.find) >= 0); });
+      var list = S.drafts.filter(function (d) { return tabOf(d) === V.tab && (!V.find || (title(d) + ' ' + (d.customer || '') + ' ' + (d.job_ref || '') + ' ' + (d.job_check ? 'check match' : '') + ' ' + (d.hold_reason || '') + ' ' + (d.year || '')).toLowerCase().indexOf(V.find) >= 0); });
       $('#sc-items').innerHTML = list.slice(0, V.max).map(function (d) {
-        var small = [d.year, (d.photos || []).length ? d.photos.length + (d.photos.length === 1 ? ' photo' : ' photos') : 'No photos', d.review_text ? 'Review' : ''].filter(Boolean).join(', ');
-        return '<button type="button" class="sc-item" data-id="' + esc(d.id) + '" aria-current="' + (S.cur && S.cur.id === d.id) + '"><span>' + esc(title(d)) + '</span><small>' + esc(d.hold_reason || small) + '</small></button>';
+        var small = [title(d), d.year, (d.photos || []).length ? d.photos.length + (d.photos.length === 1 ? ' photo' : ' photos') : 'No photos', d.review_text ? 'Review' : ''].filter(Boolean).join(', ');
+        return '<button type="button" class="sc-item" data-id="' + esc(d.id) + '" aria-current="' + (S.cur && S.cur.id === d.id) + '"><span>' + esc(whoOf(d)) + '</span>' + (d.job_ref ? '<small class="job">' + esc(jobOf(d)) + (d.job_check ? ' <b class="chk">Check match</b>' : '') + '</small>' : '') + '<small>' + esc(small) + '</small>' + (d.hold_reason ? '<small>Held: ' + esc(d.hold_reason) + '</small>' : '') + '</button>';
       }).join('') + (list.length > V.max ? '<button type="button" class="sc-btn" id="sc-more">Show more (' + (list.length - V.max) + ')</button>' : '') + (list.length ? '' : '<p class="sc-note">Nothing here.</p>') +
         (V.tab === 'draft' && n_ready() > 1 && S.canPublish ? '<button type="button" class="sc-btn" id="sc-all">Publish all ' + n_ready() + ' ready jobs</button>' : '');
       box.querySelectorAll('.sc-item').forEach(function (b) { b.onclick = function () { leave(function () { open(S.drafts.filter(function (d) { return String(d.id) === b.dataset.id; })[0]); }); }; });
@@ -227,7 +231,7 @@
         // Oldest first, so the newest job ends up on top.
         var all = ready().sort(function (a, c) { return (a.year * 12 + a.month) - (c.year * 12 + c.month); }), done = 0, failed = [];
         run('Publishing ' + all.length + ' jobs…', function () {
-          return all.reduce(function (p, d) { return p.then(function () { return io.publish(d); }).then(function (x) { S.drafts[S.drafts.indexOf(d)] = x; if (S.cur.id === x.id) S.cur = x; if (++done % 10 === 0) note('Published ' + done + ' of ' + all.length + '…'); }, function (e) { failed.push(title(d) + ': ' + e.message); }); }, Promise.resolve())
+          return all.reduce(function (p, d) { return p.then(function () { return io.publish(d); }).then(function (x) { S.drafts[S.drafts.indexOf(d)] = x; if (S.cur.id === x.id) S.cur = x; if (++done % 10 === 0) note('Published ' + done + ' of ' + all.length + '…'); }, function (e) { failed.push(fullOf(d) + ': ' + e.message); }); }, Promise.resolve())
             .then(function () { fill(); nav(); return done + ' jobs are on the map.' + (failed.length ? ' ' + failed.length + ' need a fix first. ' + failed.slice(0, 3).join(' ') : ''); });
         });
       };
@@ -238,8 +242,8 @@
       var list = all.filter(function (x) { return !V.find || (rev ? [x.reviewer, x.body, x.branch] : [x.ref, x.who, x.street, x.city, x.type, x.stage]).join(' ').toLowerCase().indexOf(V.find) >= 0; });
       $('#sc-items').innerHTML = list.slice(0, V.max).map(function (x, i) {
         var on = rev ? S.rev === x : S.cur && !S.cur.id && S.cur.job_ref === x.ref && !S.rev;
-        return '<button type="button" class="sc-item" data-i="' + i + '" aria-current="' + !!on + '"><span>' + esc(rev ? x.reviewer + ', ' + x.stars + (x.stars === 1 ? ' star' : ' stars') : (x.who || x.ref)) + '</span><small>' +
-          esc(rev ? (x.hidden ? 'Kept off the website' : x.draft_id ? 'Matched to a job' : 'Not matched') + ', ' + String(x.reviewed_at).slice(0, 10) : [x.type, x.city, x.stage].filter(Boolean).join(', ')) + '</small></button>';
+        return '<button type="button" class="sc-item" data-i="' + i + '" aria-current="' + !!on + '"><span>' + esc(rev ? x.reviewer + ', ' + x.stars + (x.stars === 1 ? ' star' : ' stars') : (x.who || x.ref)) + '</span>' + (rev || !x.who ? '' : '<small class="job">' + esc(x.ref) + '</small>') + '<small>' +
+          esc(rev ? (x.hidden ? 'Kept off the website' : x.draft_id ? 'Matched to ' + (S.drafts.filter(function (d) { return d.id === x.draft_id; }).map(fullOf)[0] || 'a job') : 'Not matched') + ', ' + String(x.reviewed_at).slice(0, 10) : [x.type, x.city, x.stage].filter(Boolean).join(', ')) + '</small></button>';
       }).join('') + (list.length > V.max ? '<button type="button" class="sc-btn" id="sc-more">Show more (' + (list.length - V.max) + ')</button>' : '') +
         (list.length ? '' : '<p class="sc-note">' + esc((rev ? S.revBack : S.back) || 'Nothing here.') + '</p>');
       box.querySelectorAll('[data-i]').forEach(function (b) { b.onclick = function () { leave(function () { var x = list[+b.dataset.i]; if (rev) review(x); else open(startJob(x)); }); }; });
@@ -247,10 +251,17 @@
     }
     // Staff only: whose job this is, straight from Albi.
     function from() {
-      var d = S.cur, a = albiOf(d), f = $('#sc-from'); f.hidden = !a; $('#sc-pull').hidden = true; if (!a) return;
-      f.innerHTML = '<p><b>' + esc(a.who || a.ref) + '</b>' + (a.street || a.city ? '<br>' + esc([a.street, a.city].filter(Boolean).join(', ') + ' ' + a.zip) : '') + '<br>' + esc([a.ref, a.type, a.stage].filter(Boolean).join(', ')) + '</p><p class="hint">Only staff see this. The website shows the city and state.</p><div class="sc-acts">' +
-        (a.url ? '<a class="sc-btn" target="_blank" rel="noopener" href="' + esc(a.url) + '">Open in Albi</a>' : '') + (d.status === 'live' ? '' : '<button type="button" class="sc-btn" id="sc-skip">' + (d.archived ? 'Bring it back' : 'Skip this job') + '</button>') + '</div>';
+      var d = S.cur, a = albiOf(d), f = $('#sc-from'); f.hidden = !a && !d.id; $('#sc-pull').hidden = true; if (f.hidden) return;
+      f.innerHTML = '<p><b>' + esc(a && a.who || whoOf(d)) + '</b>' + (a && (a.street || a.city) ? '<br>' + esc([a.street, a.city].filter(Boolean).join(', ') + ' ' + a.zip) : '') + (a || d.job_ref ? '<br>' + esc(a ? [a.ref, a.type, a.stage].filter(Boolean).join(', ') : jobOf(d)) : '') + '</p>' +
+        (d.job_check ? '<p class="warn"><b>Check match.</b> RealWork doesn\'t say whose job this was. This is the closest job in Albi by town, date and kind of work.</p>' : !d.job_ref ? '<p class="hint">Pick the job if you know whose it was.</p>' : '') +
+        '<p class="hint">Only staff see this. The website shows the city and state.</p><div class="sc-acts">' +
+        (d.id && d.job_check ? '<button type="button" class="sc-btn" id="sc-right">This is the right job</button>' : '') + (d.id && io.olderJobs ? '<button type="button" class="sc-btn" id="sc-other">' + (d.job_ref ? 'Pick another job' : 'Pick the job') + '</button>' : '') +
+        (a && a.url ? '<a class="sc-btn" target="_blank" rel="noopener" href="' + esc(a.url) + '">Open in Albi</a>' : '') + (d.status === 'live' || !a && !d.archived ? '' : '<button type="button" class="sc-btn" id="sc-skip">' + (d.archived ? 'Bring it back' : 'Skip this job') + '</button>') + '</div><div id="sc-pick"></div>';
+      var keep = function (c, t) { run('Saving…', function () { Object.assign(S.cur, c); return io.save(S.cur).then(function (x) { put(x); return t + (x.status === 'live' ? ' Nothing changed on the map.' : ''); }); }); };
+      if ($('#sc-right')) $('#sc-right').onclick = function () { keep({ job_check: false }, 'Match confirmed.'); };
+      if ($('#sc-other')) $('#sc-other').onclick = function () { pick(keep); };
       if ($('#sc-skip')) $('#sc-skip').onclick = function () { run('Saving…', function () { S.cur.archived = !S.cur.archived; var back = !S.cur.archived; return io.save(S.cur).then(function (x) { put(x); if (!back) { V.tab = 'new'; open(fresh()[0] ? startJob(fresh()[0]) : blank()); } return back ? 'It is back in Ready.' : 'Skipped. You can bring it back from Skipped.'; }); }); };
+      if (!a) return;
       if (!d.place_id && a.city && /^5[34]/.test(a.zip)) { $('#sc-town').hidden = false; $('#sc-town-name').value = a.city; $('#sc-town-zip').value = a.zip; }
       if (io.jobPhotos) io.jobPhotos(a.num).then(function (list) {
         if (S.cur !== d || !list.length) return; var p = $('#sc-pull'); p.hidden = false;
@@ -258,18 +269,32 @@
         p.querySelectorAll('[data-pull]').forEach(function (b) { b.onclick = function () { if (S.cur.photos.length >= 6) return note('Six photos is the most for one job.', true); b.disabled = true; addPhotos([list[+b.dataset.pull]]); }; });
       }).catch(function () {});
     }
+    // Every Albi job, loaded the first time someone looks for an older one.
+    function pick(keep) {
+      var v = $('#sc-pick'), d = S.cur; v.innerHTML = '<label>Find the job<input id="sc-pick-q" type="search" placeholder="Customer, street, town or job number"></label><p class="sc-note" id="sc-pick-n"></p><div class="sc-items" id="sc-pick-l"></div>';
+      var draw = function () {
+        if (!$('#sc-pick-q')) return;
+        var q = $('#sc-pick-q').value.toLowerCase().trim(), town = (placeOf(d.place_id) || {}).name || '', all = S.older || S.albi, when = Date.parse(d.year + '-' + ('0' + (d.month || 1)).slice(-2) + '-15');
+        var list = all.filter(function (a) { return q ? [a.who, a.ref, a.street, a.city].join(' ').toLowerCase().indexOf(q) >= 0 : a.city.toLowerCase() === town.toLowerCase(); }).sort(function (a, b) { return Math.abs(Date.parse(a.made) - when) - Math.abs(Date.parse(b.made) - when); }).slice(0, 12);
+        $('#sc-pick-n').textContent = S.older ? (list.length ? '' : 'No job found. Try another word.') : S.olderBad || 'Loading the older jobs from Albi…';
+        $('#sc-pick-l').innerHTML = list.map(function (a, i) { return '<button type="button" class="sc-item" data-job="' + i + '"><span>' + esc(a.who || a.ref) + '</span><small class="job">' + esc(a.ref) + '</small><small>' + esc([a.type, a.street, a.city, a.made].filter(Boolean).join(', ')) + '</small></button>'; }).join('');
+        v.querySelectorAll('[data-job]').forEach(function (b) { b.onclick = function () { var a = list[+b.dataset.job]; keep({ job_ref: a.ref, customer: a.who, job_check: false }, 'Job saved.'); }; });
+      };
+      $('#sc-pick-q').oninput = draw; draw(); $('#sc-pick-q').focus();
+      if (!S.older) io.olderJobs().then(function (l) { S.older = l.map(function (p) { return fromAlbi(p, S.places); }); draw(); }, function () { S.olderBad = 'Albi did not answer. Close this job and try again.'; draw(); S.olderBad = ''; });
+    }
     // One Google review: match it to a job, or keep it off the website.
     function review(r) {
       S.rev = r; $('form').hidden = true; $('.sc-see').hidden = true; var v = $('#sc-rev'); v.hidden = false; nav(); note('');
       var last = String(r.reviewer || '').trim().split(/\s+/).pop().toLowerCase(), had = S.drafts.filter(function (d) { return d.id === r.draft_id; })[0];
       v.innerHTML = '<h2>' + esc(r.reviewer) + '</h2><p class="sc-meta">' + '★★★★★'.slice(0, r.stars) + ' ' + esc([r.source, r.branch, String(r.reviewed_at).slice(0, 10)].filter(Boolean).join(', ')) + '</p><p>' + esc(r.body || 'Stars only, no words.') + '</p>' + (r.reply ? '<p class="sc-hold"><span><b>Our reply:</b> ' + esc(r.reply) + '</span></p>' : '') +
-        (had ? '<p><b>Matched to:</b> ' + esc(title(had) + ', ' + had.year) + '</p>' : '') + '<div class="sc-acts">' + (had ? '<button type="button" class="sc-btn" id="sc-see-job">Open that job</button>' : '') + (r.draft_id ? '' : '<button type="button" class="sc-btn" id="sc-hide">' + (r.hidden ? 'Allow it on the website' : 'Keep it off the website') + '</button>') + '</div>' +
+        (had ? '<p><b>Matched to:</b> ' + esc(fullOf(had) + ', ' + title(had) + ', ' + had.year) + '</p>' : '') + '<div class="sc-acts">' + (had ? '<button type="button" class="sc-btn" id="sc-see-job">Open that job</button>' : '') + (r.draft_id ? '' : '<button type="button" class="sc-btn" id="sc-hide">' + (r.hidden ? 'Allow it on the website' : 'Keep it off the website') + '</button>') + '</div>' +
         (had || r.hidden || !r.body ? '' : '<label>Which job was this?<input id="sc-which" type="search" placeholder="Customer, street, town or job number"></label><div class="sc-items" id="sc-picks"></div>') + '<p class="sc-note" id="sc-rnote" role="status"></p>';
       if (had) $('#sc-see-job').onclick = function () { V.tab = tabOf(had); open(had); };
       if ($('#sc-hide')) $('#sc-hide').onclick = function () { io.setReview(r.id, { hidden: !r.hidden }).then(function () { r.hidden = !r.hidden; review(r); }, function (e) { $('#sc-rnote').textContent = e.message; }); };
       if (!$('#sc-which')) return;
       var day = Date.parse(r.reviewed_at), picks = S.drafts.filter(function (d) { return !d.review_text && !d.archived; }).map(function (d) { var a = albiOf(d); return { d: d, a: a, made: a ? a.made : d.year + '-' + ('0' + (d.month || 1)).slice(-2) + '-01' }; }).concat(fresh().map(function (a) { return { a: a, made: a.made }; }));
-      picks.forEach(function (p) { p.hit = last.length > 2 && p.a && (p.a.who + ' ' + p.a.ref).toLowerCase().indexOf(last) >= 0; p.gap = (day - Date.parse(p.made)) / 864e5; p.label = (p.a && (p.a.who || p.a.ref)) || title(p.d); p.small = [p.a ? p.a.street : '', p.a ? p.a.city : (placeOf(p.d.place_id) || {}).name, p.a ? p.a.type : '', p.made.slice(0, 7), p.d && p.d.status === 'live' ? 'on the map' : ''].filter(Boolean).join(', '); });
+      picks.forEach(function (p) { p.hit = last.length > 2 && ((p.a ? p.a.who + ' ' + p.a.ref : '') + ' ' + (p.d ? (p.d.customer || '') + ' ' + (p.d.job_ref || '') : '')).toLowerCase().indexOf(last) >= 0; p.gap = (day - Date.parse(p.made)) / 864e5; p.label = p.d && p.d.customer || p.a && (p.a.who || p.a.ref) || whoOf(p.d); p.small = [p.d ? jobOf(p.d) : p.a.ref, p.d && p.d.job_check ? 'check match' : '', p.a ? p.a.street : '', p.a ? p.a.city : (placeOf(p.d.place_id) || {}).name, p.a ? p.a.type : '', p.made.slice(0, 7), p.d && p.d.status === 'live' ? 'on the map' : ''].filter(Boolean).join(', '); });
       var draw = function () {
         var q = $('#sc-which').value.toLowerCase().trim(), list = picks.filter(function (p) { return q ? (p.label + ' ' + p.small + ' ' + (p.a ? p.a.ref : p.d.job_ref)).toLowerCase().indexOf(q) >= 0 : p.hit || p.gap >= 0 && p.gap < 200; }).sort(function (a, b) { return (b.hit ? 1 : 0) - (a.hit ? 1 : 0) || Math.abs(a.gap) - Math.abs(b.gap); }).slice(0, 12);
         $('#sc-picks').innerHTML = list.map(function (p, i) { return '<button type="button" class="sc-item" data-pick="' + i + '"><span>' + esc(p.label) + (p.hit ? ' (same last name)' : '') + '</span><small>' + esc(p.small) + '</small></button>'; }).join('') || '<p class="sc-note">No job found. Try another word.</p>';
@@ -315,7 +340,7 @@
       $('#sc-hold').innerHTML = d.hold_reason ? '<p><b>Your call:</b> ' + esc(d.hold_reason) + '.</p><button type="button" class="sc-btn" id="sc-clear">It is fine to show</button>' : '';
       $('#sc-hold').style.display = d.hold_reason ? '' : 'none';
       if (d.hold_reason) $('#sc-clear').onclick = function () { d.hold_reason = null; S.dirty = true; V.tab = 'draft'; run('Saving…', function () { return save().then(function () { return 'Moved to Ready. Read it over, then publish.'; }); }); };
-      $('#sc-title').textContent = title(d) + (d.status === 'live' ? ' (on the map)' : '');
+      $('#sc-title').innerHTML = (d.id || d.job_ref ? '<span>' + esc(whoOf(d)) + '</span>' + (d.job_ref ? '<small class="job">' + esc(jobOf(d)) + (d.job_check ? ' <b class="chk">Check match</b>' : '') + '</small>' : '') : '') + '<small>' + esc([title(d), d.id ? d.year : '', d.status === 'live' ? 'on the map' : ''].filter(Boolean).join(', ')) + '</small>';
       var c = check(d, S.places), stop = c.some(function (x) { return x.stops && !x.ok; });
       $('#sc-checks').innerHTML = c.map(function (x) { return '<li><span class="' + (x.ok ? 'y' : x.stops ? 'n' : 'l') + '" aria-hidden="true">' + (x.ok ? '✓' : x.stops ? '✕' : '!') + '</span><span>' + esc(x.text) + '</span></li>'; }).join('') + (S.canPublish ? '' : '<li><span class="n">✕</span><span>Your role can save drafts. Office, sales, project managers and admins publish.</span></li>');
       $('#sc-pub').disabled = stop || S.busy || !S.canPublish; $('#sc-pub').textContent = d.status === 'live' ? 'Update the map' : 'Publish to the map';
