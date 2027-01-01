@@ -43,7 +43,9 @@
       if (b.dataset.k === 'page') { if (page !== b.dataset.v) { page = b.dataset.v; frame.src = PAGES[page][1]; } } else { size = b.dataset.v; scale(); setTimeout(aim, 60); } marks();
     }; });
     new ResizeObserver(scale).observe(stage); marks(); scale(); frame.src = PAGES[page][1];
-    return { show: scale };
+    // Coming back to the tab loads the page again, so a job published meanwhile and its totals are in it.
+    var opened = false;
+    return { show: function () { scale(); if (opened) try { frame.contentWindow.location.reload(); } catch (e) {} opened = true; } };
   }
   window.JGPreview = { start: start };
 })();
