@@ -206,7 +206,7 @@
       var focused = root.activeElement && root.activeElement.getAttribute('data-id');
       var made = list.map(function (p) {
         var q = project(p.lon, p.lat), x = q[0] * view.s + view.x, y = q[1] * view.s + view.y, n = count(p);
-        var r = Math.min(34, 3.2 + Math.sqrt(n) * 1.45), on = picked === p.id;
+        var r = Math.min(34, 3.2 + Math.sqrt(n) * 1.45) * (map.clientWidth < 560 ? .78 : 1), on = picked === p.id;
         return { p: p, x: x, y: y, n: n, r: r, on: on };
       });
       // Name as many towns as fit, biggest first. A name never covers another name.
@@ -232,8 +232,9 @@
         ]));
       });
       // Names and numbers go on last, so a small dot never hides them.
-      made.forEach(function (m) {
-        if (m.r > 13) dots.appendChild(el('text', { 'class': 'n', x: m.x, y: m.y + 4.5, text: m.n }));
+      var said = [];
+      made.slice().sort(function (a, b) { return b.on - a.on || b.n - a.n; }).forEach(function (m) {
+        if (m.r > 12.5 && !said.some(function (c) { return Math.abs(c.x - m.x) < 27 && Math.abs(c.y - m.y) < 14; }) && said.push(m)) dots.appendChild(el('text', { 'class': 'n', x: m.x, y: m.y + 4.5, text: m.n }));
         if (m.t) dots.appendChild(el('text', { 'class': m.p.is_area ? 'area' : '', x: m.t[0], y: m.t[1], 'text-anchor': m.t[2], text: m.p.name }));
       });
       if (focused) { var f = dots.querySelector('[data-id="' + CSS_escape(focused) + '"]'); if (f) f.focus({ preventScroll: true }); }
