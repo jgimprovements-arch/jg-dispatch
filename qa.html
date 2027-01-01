@@ -2,6 +2,7 @@
 <html lang="en">
 <head>
 <script src="jg-session.js?v=1"></script>
+<script src="jg-ai.js?v=1"></script>
 <link rel="icon" type="image/png" href="https://jgimprovements-arch.github.io/jg-dispatch/logo.png">
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -1591,7 +1592,7 @@ Return ONLY valid JSON:
   ]
 }`;
 
-let S={apiKey:localStorage.getItem('jg_key')||'',mode:'landing',proj:'',enc:null,est:null,busy:false,prog:'',err:null,result:null,resp:{},reviewer:'',sev:'ALL',done:false,reb:false,ec:'',adjEst:null,adjEmail:'',adjResult:null,adjResp:{},adjDone:false,adjLetterEdited:null,adjNotes:{},extracted:null,encPdfDoc:null,encPageCount:0,
+let S={aiReady:null,mode:'landing',proj:'',enc:null,est:null,busy:false,prog:'',err:null,result:null,resp:{},reviewer:'',sev:'ALL',done:false,reb:false,ec:'',adjEst:null,adjEmail:'',adjResult:null,adjResp:{},adjDone:false,adjLetterEdited:null,adjNotes:{},extracted:null,encPdfDoc:null,encPageCount:0,
   // NEW: Two-pass state
   phase:'upload', // upload -> review -> recheck_upload -> recheck_result -> signoff -> done
   correctedEst:null, recheckResult:null, recheckBusy:false,
@@ -1699,7 +1700,7 @@ async function runAlbiAutomation(){
 async function runPass1(){
   S.proj=document.getElementById('projIn')?.value||S.proj;
   if(!S.proj.trim()){S.proj='UNTITLED-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.floor(Math.random()*900+100)}
-  if(!S.enc||!S.est||!S.apiKey||S.busy)return;
+  if(!S.enc||!S.est||!S.aiReady||S.busy)return;
   S.busy=true;S.err=null;S.result=null;S.resp={};S.done=false;S.albiSteps=[];S.albiDone=false;S.recheckResult=null;S.correctedEst=null;S.extracted=null;draw();
   try{
     S.prog='Reading PDFs...';draw();
@@ -1744,10 +1745,8 @@ async function runPass1(){
       {type:'document',source:{type:'base64',media_type:'application/pdf',data:x}},
       {type:'text',text:'ABOVE: Xactimate estimate. Extract ALL data verbatim. Every Encircle fact gets a page number. Return ONLY valid JSON per the EXTRACT_PROMPT schema.'}
     ];
-    const r1=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:12000,system:EXTRACT_PROMPT,
-        messages:[{role:'user',content:extractContent}]})});
+    const r1=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:12000,system:EXTRACT_PROMPT,
+        messages:[{role:'user',content:extractContent}]});
     if(!r1.ok){const er=await r1.json().catch(()=>null);throw new Error('Stage 1: '+(er?.error?.message||'API error '+r1.status))}
     const d1=await r1.json();const t1=d1.content.filter(b=>b.type==='text').map(b=>b.text).join('');
     const extracted=extractJSON(t1);
@@ -1759,10 +1758,8 @@ async function runPass1(){
     const auditContent=[
       {type:'text',text:'STRUCTURED DATA from prior extraction:\n\n'+JSON.stringify(extracted,null,2)+'\n\nApply the AUDIT_PROMPT rules. Every gap must include encircle_page from the extracted data. Return ONLY valid JSON.'}
     ];
-    const r2=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:8000,system:AUDIT_PROMPT,
-        messages:[{role:'user',content:auditContent}]})});
+    const r2=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:8000,system:AUDIT_PROMPT,
+        messages:[{role:'user',content:auditContent}]});
     if(!r2.ok){const er=await r2.json().catch(()=>null);throw new Error('Stage 2: '+(er?.error?.message||'API error '+r2.status))}
     const d2=await r2.json();const t2=d2.content.filter(b=>b.type==='text').map(b=>b.text).join('');
     let audit=extractJSON(t2);
@@ -1812,10 +1809,8 @@ async function runPass2(){
     const recheckEncContent=S.encText?
       [{type:'text',text:'ENCIRCLE MITIGATION REPORT (extracted text):\n\n'+S.encText},{type:'text',text:'ABOVE: Encircle mitigation report (same as initial review)'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:cx}},{type:'text',text:'ABOVE: CORRECTED Xactimate estimate. Verify corrections. Score it. Return ONLY valid JSON.'}]:
       [{type:'document',source:{type:'base64',media_type:'application/pdf',data:S.encB64}},{type:'text',text:'ABOVE: Encircle mitigation report (same as initial review)'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:cx}},{type:'text',text:'ABOVE: CORRECTED Xactimate estimate. Verify corrections. Score it. Return ONLY valid JSON.'}];
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:8000,system:RECHECK_PROMPT,
-        messages:[{role:'user',content:recheckEncContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:8000,system:RECHECK_PROMPT,
+        messages:[{role:'user',content:recheckEncContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     S.prog='Parsing...';draw();
     const d=await r.json();const t=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -1929,7 +1924,7 @@ function moveToRecheck(){
 
 // ══ GENERATE REBUILD ESTIMATE ══
 async function generateRebuild(){
-  if(!S.encB64||!S.apiKey)return;
+  if(!S.encB64||!S.aiReady)return;
   S.rebuildBusy=true;S.rebuildResult=null;
   S.albiProg='Generating reconstruction estimate...';draw();
   try{
@@ -1937,10 +1932,8 @@ async function generateRebuild(){
     const rebEncContent=S.encText?
       [{type:'text',text:'ENCIRCLE MITIGATION REPORT (extracted text):\n\n'+S.encText},{type:'text',text:'ABOVE: Encircle mitigation report showing all rooms, damage, and work performed'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:estB64}},{type:'text',text:'ABOVE: Xactimate mitigation estimate showing all demolition/tearout. Generate the RECONSTRUCTION estimate to rebuild everything that was removed. Return ONLY valid JSON.'}]:
       [{type:'document',source:{type:'base64',media_type:'application/pdf',data:S.encB64}},{type:'text',text:'ABOVE: Encircle mitigation report showing all rooms, damage, and work performed'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:estB64}},{type:'text',text:'ABOVE: Xactimate mitigation estimate showing all demolition/tearout. Generate the RECONSTRUCTION estimate to rebuild everything that was removed. Return ONLY valid JSON.'}];
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:8000,system:REBUILD_PROMPT,
-        messages:[{role:'user',content:rebEncContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:8000,system:REBUILD_PROMPT,
+        messages:[{role:'user',content:rebEncContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     const d=await r.json();const t=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
     S.rebuildResult=extractJSON(t);
@@ -2425,7 +2418,7 @@ Return ONLY valid JSON:
 async function runAdjusterAnalysis(){
   S.proj=document.getElementById('projIn')?.value||S.proj;
   if(!S.proj.trim()){S.proj='UNTITLED-'+new Date().toISOString().slice(0,10).replace(/-/g,'')+'-'+Math.floor(Math.random()*900+100)}
-  if(!S.enc||!S.est||!S.apiKey||S.busy)return;
+  if(!S.enc||!S.est||!S.aiReady||S.busy)return;
   if(!S.adjEst&&!S.adjEmail.trim()){S.err='Upload adjuster estimate or paste their email.';draw();return}
   S.busy=true;S.err=null;S.adjResult=null;S.adjResp={};S.adjDone=false;S.adjNotes={};S.adjLetterEdited=null;draw();
   try{
@@ -2465,10 +2458,8 @@ async function runAdjusterAnalysis(){
     }
     
     S.prog='AI analyzing disputes (30-60 sec)...';draw();
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:8000,system:ADJUSTER_PROMPT,
-        messages:[{role:'user',content:msgContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:8000,system:ADJUSTER_PROMPT,
+        messages:[{role:'user',content:msgContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     S.prog='Parsing...';draw();
     const d=await r.json();const t=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -2579,7 +2570,7 @@ async function generateAdjusterPDF(){
 
 // ══ REGENERATE ADJUSTER RESPONSE WITH PM NOTES ══
 async function regenerateAdjusterResponse(){
-  if(!S.adjResult||!S.apiKey)return;
+  if(!S.adjResult||!S.aiReady)return;
   S.busy=true;S.prog='Regenerating response with your notes...';draw();
   try{
     const ar=S.adjResult;
@@ -2593,10 +2584,8 @@ async function regenerateAdjusterResponse(){
     
     const regenPrompt='You are writing a FINAL response letter from JG Restoration to an insurance adjuster. Tone: FIRM and professional. JG Restoration stands behind its billing.\n\nAdjuster: '+(ar.adjuster_info?.name||'Unknown')+' — '+(ar.adjuster_info?.company||'')+'\nJG Total: '+(ar.summary?.jg_total||'')+'\nAdjuster Total: '+(ar.summary?.adjuster_total||'')+'\nTotal Disputed: '+(ar.summary?.total_disputed||'')+'\n\nDEFENDED ITEMS WITH PM NOTES:\n'+notesForAI+concededList+'\n\nWrite a complete professional response letter that:\n1. Opens stating JG Restoration maintains its position and all charges are supported by IICRC/OSHA standards and Encircle field documentation\n2. For each DEFENDED item, reference the JG estimate line number, Xactimate code, applicable standard, Encircle evidence, AND incorporate the PM notes as additional supporting evidence or context\n3. If any items are conceded, briefly acknowledge the concession\n4. Close requesting payment of the defended amount\n5. Sign as JG Restoration, (920) 428-4200\n\nReturn ONLY the letter text, no JSON, no markdown formatting.';
     
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:4000,
-        messages:[{role:'user',content:regenPrompt}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:4000,
+        messages:[{role:'user',content:regenPrompt}]});
     if(!r.ok)throw new Error('API error '+r.status);
     const d=await r.json();
     const newLetter=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -2843,7 +2832,7 @@ function renderStatusRow(){
       {label:'Encircle PDF', name: S.enc ? '✓ Loaded' : '—', detail: S.enc?S.enc.name.slice(0,32):'awaiting upload'},
       {label:'Estimate PDF', name: S.est ? '✓ Loaded' : '—', detail: S.est?S.est.name.slice(0,32):'awaiting upload'},
       {label:'Project', name: S.proj || '—', detail:'Albi project name (optional)'},
-      {label:'API Key', name: S.apiKey ? '✓ Set' : '—', detail: S.apiKey ? 'ready' : 'enter to start'},
+      {label:'AI', name: '✓ Ready', detail: 'signed in'},
       {label:'Status', name: (S.enc&&S.est)?'Ready':'Awaiting', detail: (S.enc&&S.est)?'click Run Pass 1':'upload both PDFs'}
     ];
     return _statusGrid(stats);
@@ -2853,7 +2842,7 @@ function renderStatusRow(){
       {label:'Adjuster Doc', name: S.adjEst ? '✓ Loaded' : (S.adjEmail.trim()?'✓ Email pasted':'—'), detail: S.adjEst?S.adjEst.name.slice(0,32):(S.adjEmail.trim()?(S.adjEmail.length+' chars'):'awaiting input')},
       {label:'Encircle PDF', name: S.enc ? '✓ Loaded' : '—', detail: S.enc?S.enc.name.slice(0,32):'awaiting upload'},
       {label:'JG Estimate', name: S.est ? '✓ Loaded' : '—', detail: S.est?S.est.name.slice(0,32):'awaiting upload'},
-      {label:'API Key', name: S.apiKey ? '✓ Set' : '—', detail: S.apiKey ? 'ready' : 'enter to start'},
+      {label:'AI', name: '✓ Ready', detail: 'signed in'},
       {label:'Status', name: (S.enc && S.est && (S.adjEst||S.adjEmail.trim()))?'Ready':'Awaiting', detail:'click Build Rebuttal'}
     ];
     return _statusGrid(stats);
@@ -2912,9 +2901,9 @@ function _tabsHTML(tabs){
 function draw(){
   const a=document.getElementById('app');const gs=S.result?gapStats():null;
   const gaps=S.result?.gaps||[];const overbilled=S.result?.overbilled_items||[];const filt=S.sev==='ALL'?gaps:gaps.filter(g=>g.severity===S.sev);
-  // V8 chassis: hero + KPIs + status + tabs (rendered only when not on landing and API key set)
+  // V8 chassis: hero + KPIs + status + tabs (rendered only when not on landing and AI sign-in is ready)
   let chassisHTML = '';
-  if (S.mode !== 'landing' && S.apiKey) {
+  if (S.mode !== 'landing' && S.aiReady) {
     chassisHTML = renderHero() + renderKpis() + renderStatusRow() + renderTabs();
   }
   let h = '<div class="qa-body">' + chassisHTML;
@@ -2932,15 +2921,11 @@ function draw(){
     h+=`</div>`;
   }
 
-  // KEY
-  if(!S.apiKey){
-    // Try to auto-load key before showing setup screen
-    loadApiKey().then(loaded => { if(loaded) draw(); });
-    h+=`<div style="background:var(--s1);border:1px solid var(--brd);border-radius:10px;padding:20px;max-width:480px;margin:0 auto;">
-      <h2 style="font-size:16px;margin-bottom:8px;color:var(--txt);font-family:'DM Mono',monospace;">API Key Setup</h2>
-      <p style="font-size:12px;color:var(--dim);margin-bottom:14px;line-height:1.5;">Enter your Anthropic API key once — it saves automatically for all JG tools.</p>
-      <input type="password" id="keyIn" placeholder="sk-ant-..." style="width:100%;margin-bottom:10px;">
-      <button onclick="var k=document.getElementById('keyIn').value.trim();if(k.startsWith('sk-')){saveApiKey(k);draw();}" style="background:var(--orange);color:#fff;border:none;padding:10px 24px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px;">Save & Continue</button>
+  // AI SIGN-IN
+  if(!S.aiReady){
+    h+=S.aiReady===null?`<p style="text-align:center;font-size:13px;color:var(--dim);">Checking your sign-in...</p>`:`<div style="background:var(--s1);border:1px solid var(--brd);border-radius:10px;padding:20px;max-width:480px;margin:0 auto;">
+      <h2 style="font-size:16px;margin-bottom:14px;color:var(--txt);">Sign in again to use the AI tools</h2>
+      <button onclick="JGAI.signIn()" style="background:var(--orange);color:#fff;border:none;padding:10px 24px;border-radius:6px;font-weight:700;cursor:pointer;font-size:13px;">Sign in with Google</button>
     </div>`;a.innerHTML=h;return}
 
   // ══ LANDING PAGE — MODE SELECTOR ══
@@ -2954,7 +2939,6 @@ function draw(){
     // Rebuild Scope
     h+=`<div class="qa-tool-tile reb" onclick="S.mode='qa';S.phase='upload';S.reb=true;draw()"><div class="qa-tool-icon">🏗️</div><div class="qa-tool-name reb">Rebuild Scope</div><div class="qa-tool-desc">Generate reconstruction estimate from mitigation tearout.</div></div>`;
     h+=`</div>`;
-    h+=`<p style="font-size:11px;color:var(--dim);text-align:center;cursor:pointer" onclick="S.apiKey='';localStorage.removeItem('jg_key');draw()">Change API key</p>`;
     a.innerHTML=h;return;
   }
 
@@ -3241,49 +3225,16 @@ function draw(){
   if(S.phase==='review' && S.result?.gaps?.length){setTimeout(loadThumbnailsForGaps,30)}
 }
 
-// ── API KEY AUTO-LOAD ──────────────────────────────
-async function loadApiKey() {
-  // 1. Check localStorage first (instant)
-  const cached = localStorage.getItem('jg_key');
-  if (cached && cached.startsWith('sk-')) {
-    S.apiKey = cached;
-    return true;
-  }
-  // 2. Load from Supabase via user's Google email
-  try {
-    const user = JSON.parse(localStorage.getItem('jg_platform_user') || 'null');
-    if (!user?.email) return false;
-    const r = await fetch('https://nuykvchgecpiuikoerze.supabase.co/rest/v1/user_settings?email=eq.' + encodeURIComponent(user.email) + '&select=anthropic_key', {
-      headers: {'apikey':'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s','Authorization':'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s'}
-    });
-    if (r.ok) {
-      const rows = await r.json();
-      if (rows.length && rows[0].anthropic_key) {
-        S.apiKey = rows[0].anthropic_key;
-        localStorage.setItem('jg_key', rows[0].anthropic_key);
-        return true;
-      }
-    }
-  } catch(e) {}
-  return false;
+// ══ AI SIGN-IN CHECK ══
+// The Claude key lives only on the server. This asks whether this person's verified
+// Google sign-in can use it. aiReady: null = still checking, then true or false.
+async function checkAI(){
+  S.aiReady=!!window.JGAI&&await JGAI.ready();
+  draw();
 }
 
-async function saveApiKey(key) {
-  S.apiKey = key;
-  localStorage.setItem('jg_key', key);
-  try {
-    const user = JSON.parse(localStorage.getItem('jg_platform_user') || 'null');
-    if (user?.email) {
-      await fetch('https://nuykvchgecpiuikoerze.supabase.co/rest/v1/user_settings', {
-        method: 'POST',
-        headers: {'apikey':'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s','Authorization':'Bearer eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s','Content-Type':'application/json','Prefer':'resolution=merge-duplicates'},
-        body: JSON.stringify({email: user.email, anthropic_key: key, updated_at: new Date().toISOString()})
-      });
-    }
-  } catch(e) {}
-}
-
-draw()
+draw();
+checkAI();
 </script>
 <script>
 

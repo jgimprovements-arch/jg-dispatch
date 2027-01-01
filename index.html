@@ -365,19 +365,6 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 
 </div>
 
-<!-- API KEY SETUP MODAL -->
-<div class="modal-bg" id="key-modal" style="display:none;">
-  <div class="modal">
-    <h2>JG Dispatch Board — Setup</h2>
-    <p>Enter your Anthropic API key. It's saved only in this browser and never shared anywhere.</p>
-    <input type="password" id="key-input" placeholder="sk-ant-api03-..." />
-    <div class="modal-btns">
-      <button class="modal-save" onclick="saveKey()">Save & Load Board</button>
-    </div>
-    <div class="modal-note">Get your key at console.anthropic.com → API Keys. You only need to do this once per browser.</div>
-  </div>
-</div>
-
 <div class="loader" id="loader">
   <img class="loader-mascot" id="loader-mascot" src="https://jgimprovements-arch.github.io/jg-dispatch/tech-mascot.png" alt="">
   <div class="loader-center">
@@ -711,24 +698,12 @@ body{font-family:'DM Sans',sans-serif;background:var(--bg);color:var(--text);min
 <div class="toast" id="toast"></div>
 
 <script>
-// ── CREDENTIALS (non-Anthropic ones stay here, Anthropic key in localStorage) ──
+// ── CREDENTIALS ──
 const TS_TOKEN  = 'S.11__c8ce0dfe7c46b9fa45030539508f1cfdfcff50ea';
 const ALBI_KEY  = '135e4c0e-9d1b-46be-8f47-94951e93ffab';
 
-const ANTH_URL = 'https://api.anthropic.com/v1/messages';
-// ── API KEY MANAGEMENT ────────────────────
-function getAnthKey(){ return localStorage.getItem('jg_dispatch_api_key'); }
-function saveKey(){
-  const v = document.getElementById('key-input').value.trim();
-  if(!v.startsWith('sk-ant')){ alert('That doesn\'t look like an Anthropic key. It should start with sk-ant'); return; }
-  localStorage.setItem('jg_dispatch_api_key', v);
-  document.getElementById('key-modal').style.display='none';
-  boot();
-}
-function clearKey(){
-  localStorage.removeItem('jg_dispatch_api_key');
-  location.reload();
-}
+// Older versions kept a Claude key in the browser. Clear any copy left behind.
+try{ localStorage.removeItem('jg_dispatch_api_key'); localStorage.removeItem('jg_key'); }catch(e){}
 
 // ── LOCATION CONFIG ───────────────────────
 const LOCATIONS = {
@@ -2327,8 +2302,7 @@ function markSick(nm){
     !Object.entries(techQ[mkt]).some(([n,t])=>n!==nm&&t.jobs.includes(jid)));
   render();
   saveBoardState();
-  if(orphans.length)triggerAI(nm,orphans);
-  else showToast(nm.split(' ')[0]+' marked out — jobs already covered');
+  if(!orphans.length)showToast(nm.split(' ')[0]+' marked out — jobs already covered');
 }
 async function undoSick(nm){
   sick.delete(nm);
@@ -2357,29 +2331,6 @@ async function undoSick(nm){
   saveBoardState();
 }
 
-async function triggerAI(sickNm,orphans){
-  const key=getAnthKey(); if(!key)return;
-  const panel=document.getElementById('ai-panel');
-  const thinking=document.getElementById('ai-thinking');
-  const sugDiv=document.getElementById('ai-suggs');
-  panel.classList.add('open');thinking.classList.add('show');sugDiv.innerHTML='';
-  const avail=Object.entries(techQ[loc]).filter(([nm])=>!sick.has(nm))
-    .map(([nm,t])=>({name:nm,jobs:t.jobs.length,freeAt:fmtT(freeAt(t.jobs))}));
-  const jd=orphans.map(jid=>{const j=jobs[jid];return j?{id:jid,name:j.name,city:j.city,type:j.type,hrs:j.hrs}:null;}).filter(Boolean);
-  try{
-    const res=await fetch(ANTH_URL,{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-20250514',max_tokens:600,
-        messages:[{role:'user',content:`Dispatch for JG Restoration. "${sickNm}" called out.
-Orphaned: ${JSON.stringify(jd)}
-Available: ${JSON.stringify(avail)}
-Rules: fewest jobs first, cluster same city, balance hours.
-JSON array only: [{"jobId":"...","techName":"...","reason":"short"}]`}]})});
-    const data=await res.json();
-    thinking.classList.remove('show');
-    renderSuggs(JSON.parse((data.content?.[0]?.text||'[]').replace(/```json|```/g,'').trim()));
-  }catch(e){thinking.classList.remove('show');renderSuggs(buildFallback(orphans,avail));}
-}
 function buildFallback(orphans,avail){
   return orphans.map((jid,i)=>{
     const s=[...avail].sort((a,b)=>a.jobs-b.jobs);const p=s[i%Math.max(1,s.length)];

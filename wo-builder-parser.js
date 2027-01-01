@@ -1,6 +1,6 @@
 // wo-builder-parser.js
 // Self-contained module that parses an Xactimate Estimate PDF + Components PDF pair
-// using the Claude API (key from localStorage as 'jg_key'), then writes the structured
+// using the Claude API (through jg-anthropic-proxy, see jg-ai.js), then writes the structured
 // data to Supabase tables (wo_builder_uploads, _estimate_items, _component_materials,
 // _component_labor, _component_equipment).
 //
@@ -15,8 +15,7 @@
 
 // Routes through the platform's Cloudflare Worker proxy (jg-anthropic-proxy).
 // The Anthropic API key lives as a Worker Secret on the proxy — clients
-// never have access to it. Origin-enforced auth: only platform-hosted
-// origins can call the proxy.
+// never have access to it. The proxy only answers signed-in JG staff.
 const ANTHROPIC_API = 'https://jg-anthropic-proxy.josh-70f.workers.dev';
 // Sonnet is several times faster than Opus at the same structured-extraction
 // quality for line-item estimates. Opus emitting a full 16k-token chunk was
@@ -460,14 +459,13 @@ async function callClaude(apiKey, pdfBase64, prompt, label, maxTokens) {
   const sleep = ms => new Promise(r => setTimeout(r, ms));
   let resp = null, json = null;
   for (let attempt = 0; ; attempt++) {
+    const headers = await window.JGAI.headers(); // throws a plain "sign in again" message
     try {
       resp = await fetch(ANTHROPIC_API, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          // No x-api-key here — the proxy worker injects it server-side
-          // before forwarding to api.anthropic.com.
-        },
+        // The employee's verified sign-in. The proxy worker checks it and adds
+        // the Claude key server-side.
+        headers,
         body: JSON.stringify(body),
       });
     } catch (netErr) {

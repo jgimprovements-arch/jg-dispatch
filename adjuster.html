@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="jg-session.js?v=1"></script>
+<script src="jg-ai.js?v=1"></script>
 
 <script src="jg-version-check.js"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
@@ -344,7 +345,7 @@ Return ONLY valid JSON:
 OVERHEAD AND PROFIT KNOWLEDGE (Verisk Official Whitepaper):
 Xactimate unit prices NEVER include general O&P. Verisk states: general overhead is not included in unit pricing but is added as a percentage of the total bid along with profit. This constitutes general contractor O&P. The building cost data is not designed to be inclusive of sales tax, general O&P, or job-related O&P within unit prices. These are added in Estimate Parameters. DEFENSE LANGUAGE: Per Verisk official whitepaper, Xactimate unit prices exclude general overhead and profit. Denial of 10+10 on GC reconstruction is contradicted by Xactimate pricing methodology. O&P RULES: Applies to ALL reconstruction. Does NOT apply to mitigation, mold, contents, or board-up.`;
 
-let S={apiKey:localStorage.getItem('jg_key')||'',mode:'adjuster',proj:'',enc:null,est:null,busy:false,prog:'',err:null,result:null,resp:{},reviewer:'',sev:'ALL',done:false,reb:false,ec:'',adjEst:null,adjEmail:'',adjResult:null,adjResp:{},adjDone:false,adjLetterEdited:null,adjNotes:{},
+let S={aiReady:null,mode:'adjuster',proj:'',enc:null,est:null,busy:false,prog:'',err:null,result:null,resp:{},reviewer:'',sev:'ALL',done:false,reb:false,ec:'',adjEst:null,adjEmail:'',adjResult:null,adjResp:{},adjDone:false,adjLetterEdited:null,adjNotes:{},
   // NEW: Two-pass state
   phase:'upload', // upload -> review -> recheck_upload -> recheck_result -> signoff -> done
   correctedEst:null, recheckResult:null, recheckBusy:false,
@@ -524,7 +525,7 @@ async function runAlbiAutomation(){
 async function runPass1(){
   S.proj=document.getElementById('projIn')?.value||S.proj;
   if(!S.proj.trim()){S.err='Albi project name is required.';draw();return}
-  if(!S.enc||!S.est||!S.apiKey||S.busy)return;
+  if(!S.enc||!S.est||!S.aiReady||S.busy)return;
   S.busy=true;S.err=null;S.result=null;S.resp={};S.done=false;S.albiSteps=[];S.albiDone=false;S.recheckResult=null;S.correctedEst=null;draw();
   try{
     S.prog='Reading PDFs...';draw();
@@ -568,10 +569,8 @@ async function runPass1(){
     ];
     S.prog='Loading IICRC standards library...';draw();
     const qaStandards = await fetchStandardsReference();
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:64000,system:PROMPT+qaStandards,
-        messages:[{role:'user',content:msgContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:64000,system:PROMPT+qaStandards,
+        messages:[{role:'user',content:msgContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     S.prog='Parsing...';draw();
     const d=await r.json();const t=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -599,10 +598,8 @@ async function runPass2(){
     const recheckEncContent=S.encText?
       [{type:'text',text:'ENCIRCLE MITIGATION REPORT (extracted text):\n\n'+S.encText},{type:'text',text:'ABOVE: Encircle mitigation report (same as initial review)'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:cx}},{type:'text',text:'ABOVE: CORRECTED Xactimate estimate. Verify corrections. Score it. Return ONLY valid JSON.'}]:
       [{type:'document',source:{type:'base64',media_type:'application/pdf',data:S.encB64}},{type:'text',text:'ABOVE: Encircle mitigation report (same as initial review)'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:cx}},{type:'text',text:'ABOVE: CORRECTED Xactimate estimate. Verify corrections. Score it. Return ONLY valid JSON.'}];
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:64000,system:RECHECK_PROMPT,
-        messages:[{role:'user',content:recheckEncContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:64000,system:RECHECK_PROMPT,
+        messages:[{role:'user',content:recheckEncContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     S.prog='Parsing...';draw();
     const d=await r.json();const t=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -633,7 +630,7 @@ function moveToRecheck(){
 
 // ══ GENERATE REBUILD ESTIMATE ══
 async function generateRebuild(){
-  if(!S.encB64||!S.apiKey)return;
+  if(!S.encB64||!S.aiReady)return;
   S.rebuildBusy=true;S.rebuildResult=null;
   S.albiProg='Generating reconstruction estimate...';draw();
   try{
@@ -641,10 +638,8 @@ async function generateRebuild(){
     const rebEncContent=S.encText?
       [{type:'text',text:'ENCIRCLE MITIGATION REPORT (extracted text):\n\n'+S.encText},{type:'text',text:'ABOVE: Encircle mitigation report showing all rooms, damage, and work performed'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:estB64}},{type:'text',text:'ABOVE: Xactimate mitigation estimate showing all demolition/tearout. Generate the RECONSTRUCTION estimate to rebuild everything that was removed. Return ONLY valid JSON.'}]:
       [{type:'document',source:{type:'base64',media_type:'application/pdf',data:S.encB64}},{type:'text',text:'ABOVE: Encircle mitigation report showing all rooms, damage, and work performed'},{type:'document',source:{type:'base64',media_type:'application/pdf',data:estB64}},{type:'text',text:'ABOVE: Xactimate mitigation estimate showing all demolition/tearout. Generate the RECONSTRUCTION estimate to rebuild everything that was removed. Return ONLY valid JSON.'}];
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:64000,system:REBUILD_PROMPT,
-        messages:[{role:'user',content:rebEncContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:64000,system:REBUILD_PROMPT,
+        messages:[{role:'user',content:rebEncContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     const d=await r.json();const t=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
     const rb=extractJSON(t);
@@ -1066,7 +1061,7 @@ Return ONLY valid JSON:
 async function runAdjusterAnalysis(){
   S.proj=document.getElementById('projIn')?.value||S.proj;
   if(!S.proj.trim()){S.err='Albi project name is required.';draw();return}
-  if(!S.enc||!S.est||!S.apiKey||S.busy)return;
+  if(!S.enc||!S.est||!S.aiReady||S.busy)return;
   if(!S.adjEst&&!S.adjEmail.trim()){S.err='Upload adjuster estimate or paste their email.';draw();return}
   S.busy=true;S.err=null;S.adjResult=null;S.adjResp={};S.adjDone=false;S.adjNotes={};S.adjLetterEdited=null;draw();
   try{
@@ -1155,10 +1150,8 @@ async function runAdjusterAnalysis(){
     const standardsText = await fetchStandardsReference();
     const enrichedPrompt = ADJUSTER_PROMPT + standardsText + historicalIntel;
     S.prog='AI analyzing disputes (30-60 sec)...';draw();
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:64000,system:enrichedPrompt,
-        messages:[{role:'user',content:msgContent}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:64000,system:enrichedPrompt,
+        messages:[{role:'user',content:msgContent}]});
     if(!r.ok){const er=await r.json().catch(()=>null);throw new Error(er?.error?.message||'API error '+r.status)}
     S.prog='Parsing...';draw();
     const d=await r.json();
@@ -1300,7 +1293,7 @@ async function generateAdjusterPDF(){
 
 // ══ REGENERATE ADJUSTER RESPONSE WITH PM NOTES ══
 async function regenerateAdjusterResponse(){
-  if(!S.adjResult||!S.apiKey)return;
+  if(!S.adjResult||!S.aiReady)return;
   S.busy=true;S.prog='Regenerating response with your notes...';draw();
   try{
     const ar=S.adjResult;
@@ -1323,10 +1316,8 @@ async function regenerateAdjusterResponse(){
 
     const regenPrompt='You are writing a CONDENSED response letter from JG Restoration to an insurance adjuster, formatted in HTML for email display. TONE: Firm but professional and respectful.\n\nFORMATTING: Use HTML tags. <h3 style="color:#1B2A4A;border-bottom:2px solid #1B2A4A;padding-bottom:4px;margin-top:16px"> for section headers. <strong style="color:#C62828"> for disputed amounts. <strong style="color:#1E88E5"> for Xactimate codes and standards. <strong style="color:#43A047"> for JG amounts. <em style="color:#7B1FA2"> for Encircle evidence. Use <table style="border-collapse:collapse;width:100%;margin:8px 0"> for the financial summary with alternating row backgrounds.\n\nBe CONCISE: each disputed item should be 2-3 sentences MAX. State the code, cite the standard, reference the Encircle evidence, done. The entire letter should be 40-50% shorter than a traditional rebuttal.\n\nAdjuster: '+(ar.adjuster_info?.name||'Unknown')+' — '+(ar.adjuster_info?.company||'')+'\nJG Total: '+(ar.summary?.jg_total||'')+'\nAdjuster Total: '+(ar.summary?.adjuster_total||'')+'\nTotal Disputed: '+(ar.summary?.total_disputed||'')+'\n\nDEFENDED ITEMS WITH PM NOTES:\n'+notesForAI+concededList+financialSummary+'\n\nWrite the letter with:\n1. Brief opening (2-3 sentences)\n2. <h3>DEFENDED ITEMS</h3> — compact blocks, 2-3 sentences each, with bold colored citations and PM notes incorporated\n3. <h3>CONCEDED ITEMS</h3> — one line per item\n4. <h3>FINANCIAL SUMMARY</h3> — HTML table with exact dollar amounts\n5. Brief closing (2 sentences) requesting payment\n6. Sign as JG Restoration, (920) 428-4200\n\nReturn ONLY the HTML letter, no markdown, no code fences.';
     
-    const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':S.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:8000,
-        messages:[{role:'user',content:regenPrompt}]})});
+    const r=await JGAI.send({model:'claude-sonnet-4-6',max_tokens:8000,
+        messages:[{role:'user',content:regenPrompt}]});
     if(!r.ok)throw new Error('API error '+r.status);
     const d=await r.json();
     const newLetter=d.content.filter(b=>b.type==='text').map(b=>b.text).join('');
@@ -1336,27 +1327,12 @@ async function regenerateAdjusterResponse(){
   S.busy=false;draw()
 }
 
-// ══ API KEY LOADER ══
-async function loadApiKey(){
-  // 1. Already have it from localStorage init
-  if(S.apiKey) return;
-  // 2. Try localStorage directly
-  var k=localStorage.getItem('jg_key');
-  if(k){S.apiKey=k;draw();return;}
-  // 3. Try Supabase platform_settings table (graceful fail if table doesn't exist)
-  try{
-    var r=await fetch(SB_URL+'/rest/v1/platform_settings?key=eq.anthropic_api_key&select=value&limit=1',{
-      headers:{'apikey':SB_KEY,'Authorization':'Bearer '+SB_KEY}
-    });
-    if(r.ok){
-      var rows=await r.json();
-      if(rows.length&&rows[0].value){
-        S.apiKey=rows[0].value;
-        localStorage.setItem('jg_key',S.apiKey);
-        draw();
-      }
-    }
-  }catch(e){console.log('loadApiKey: no platform_settings table, using localStorage only');}
+// ══ AI SIGN-IN CHECK ══
+// The Claude key lives only on the server. This asks whether this person's verified
+// Google sign-in can use it. aiReady: null = still checking, then true or false.
+async function checkAI(){
+  S.aiReady=!!window.JGAI&&await JGAI.ready();
+  draw();
 }
 
 // ══ SUPABASE ══
@@ -1813,13 +1789,13 @@ function draw(){
     h+=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px"><div style="border:2px dashed ${S.enc?'var(--grn)':'var(--brd)'};border-radius:10px;padding:${S.enc?'16px':'24px 16px'};text-align:${S.enc?'left':'center'};cursor:pointer;background:${S.enc?'var(--s1)':'transparent'};transition:border-color .15s,background .15s" onclick="document.getElementById('encF').click()" ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropFile(event,'enc')"><input type="file" id="encF" accept=".pdf" style="display:none" onchange="if(this.files[0]){S.enc=this.files[0];draw()}">${S.enc?'<div style="display:flex;align-items:center;gap:10px"><span style="font-size:22">📋</span><div><p style="font-size:12px;font-weight:600;color:var(--grn)">Encircle loaded</p><p style="font-size:11px;color:var(--dim);margin-top:2px">'+S.enc.name+'</p></div></div>':'<div style="font-size:24px;opacity:.4;margin-bottom:6px">📋</div><p style="font-size:12px;font-weight:600">Encircle report</p><p style="font-size:11px;color:var(--dim);margin-top:4px">Drop PDF here or click to browse</p>'}</div>`;
     h+=`<div style="border:2px dashed ${S.est?'var(--grn)':'var(--brd)'};border-radius:10px;padding:${S.est?'16px':'24px 16px'};text-align:${S.est?'left':'center'};cursor:pointer;background:${S.est?'var(--s1)':'transparent'};transition:border-color .15s,background .15s" onclick="document.getElementById('estF').click()" ondragover="dragOver(event)" ondragleave="dragLeave(event)" ondrop="dropFile(event,'est')"><input type="file" id="estF" accept=".pdf" style="display:none" onchange="if(this.files[0]){S.est=this.files[0];draw()}">${S.est?'<div style="display:flex;align-items:center;gap:10px"><span style="font-size:22">📊</span><div><p style="font-size:12px;font-weight:600;color:var(--grn)">Your estimate loaded</p><p style="font-size:11px;color:var(--dim);margin-top:2px">'+S.est.name+'</p></div></div>':'<div style="font-size:24px;opacity:.4;margin-bottom:6px">📊</div><p style="font-size:12px;font-weight:600">Your Xactimate estimate</p><p style="font-size:11px;color:var(--dim);margin-top:4px">Drop PDF here or click to browse</p>'}</div></div>`;
     
-    // API Key status
-    if(!S.apiKey){
-      h+=`<div style="margin-bottom:14px;padding:12px 16px;border-radius:8px;background:rgba(229,57,53,0.06);border:1px solid rgba(229,57,53,0.2)"><div class="mono" style="font-size:11px;color:var(--red);font-weight:700;margin-bottom:8px;text-transform:uppercase">⚠ API Key Required</div><div style="display:flex;gap:8px"><input type="password" id="apiKeyIn" placeholder="sk-ant-api03-..." style="flex:1;font-size:12px;font-family:'JetBrains Mono',monospace"><button style="padding:6px 14px;border-radius:6px;border:none;background:var(--navy);color:#fff;font-size:11px;font-weight:700;cursor:pointer;font-family:'JetBrains Mono',monospace" onclick="var v=document.getElementById('apiKeyIn').value.trim();if(v){S.apiKey=v;localStorage.setItem('jg_key',v);draw()}">Save</button></div><p style="font-size:10px;color:var(--dim);margin-top:6px">Anthropic API key — saved to browser. Get one at console.anthropic.com</p></div>`;
+    // AI sign-in status
+    if(!S.aiReady){
+      h+=S.aiReady===null?`<div class="mono" style="margin-bottom:10px;font-size:10px;color:var(--dim)">Checking your sign-in...</div>`:`<div style="margin-bottom:14px;padding:12px 16px;border-radius:8px;background:rgba(229,57,53,0.06);border:1px solid rgba(229,57,53,0.2)"><div style="font-size:13px;font-weight:700;margin-bottom:8px">Sign in again to use the AI tools</div><button style="padding:8px 14px;border-radius:6px;border:none;background:var(--navy);color:#fff;font-size:12px;font-weight:700;cursor:pointer" onclick="JGAI.signIn()">Sign in with Google</button></div>`;
     } else {
-      h+=`<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:var(--grn);display:inline-block"></span><span class="mono" style="font-size:10px;color:var(--dim)">API key loaded (${S.apiKey.substring(0,12)}...)</span><span style="font-size:10px;color:var(--dim);cursor:pointer;text-decoration:underline" onclick="S.apiKey='';localStorage.removeItem('jg_key');draw()">change</span></div>`;
+      h+=`<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:var(--grn);display:inline-block"></span><span class="mono" style="font-size:10px;color:var(--dim)">AI ready</span></div>`;
     }
-    const canRun=S.enc&&S.est&&S.apiKey&&(S.adjEst||S.adjEmail.trim())&&!S.busy;
+    const canRun=S.enc&&S.est&&S.aiReady&&(S.adjEst||S.adjEmail.trim())&&!S.busy;
     h+=`<button style="width:100%;padding:14px;border-radius:8px;border:none;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;cursor:pointer;background:${canRun?'linear-gradient(135deg,#E53935,#C62828)':'var(--mut)'};color:${canRun?'#fff':'var(--dim)'}" onclick="runAdjusterAnalysis()" ${S.busy?'disabled':''}>${S.busy?'Analyzing disputes...':'Build Rebuttal ⟶'}</button>`;
     if(S.busy&&S.prog)h+=`<div style="margin-top:12px;padding:12px;border-radius:6px;background:var(--s1);border:1px solid rgba(229,57,53,0.2);display:flex;align-items:center;gap:10px"><div style="width:16px;height:16px;border:2px solid var(--red);border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite"></div><span style="font-size:12px;color:var(--red);font-family:'JetBrains Mono',monospace">${S.prog}</span></div>`;
     if(S.err)h+=`<div style="margin-top:12px;padding:10px;border-radius:6px;background:var(--redD);border:1px solid rgba(229,57,53,0.2);color:var(--red);font-size:12px">${S.err}</div>`;
@@ -1966,13 +1942,13 @@ function draw(){
     h+=`<div style="margin-bottom:14px"><label style="display:block;font-size:11px;color:var(--dim);margin-bottom:4px;font-family:'JetBrains Mono',monospace;text-transform:uppercase">Albi Project Name <span style="color:var(--red)">* required</span></label><input type="text" id="projIn" value="${S.proj}" placeholder="e.g. Wang-2798-WTR" style="width:100%;max-width:400px"></div>`;
     h+=`<div style="display:grid;grid-template-columns:1fr 1fr;gap:14px;margin-bottom:16px"><div style="border:2px dashed ${S.enc?'var(--grn)':'var(--brd)'};border-radius:10px;padding:${S.enc?'16px':'32px 16px'};text-align:${S.enc?'left':'center'};cursor:pointer;background:${S.enc?'var(--s1)':'transparent'}" onclick="document.getElementById('encF').click()"><input type="file" id="encF" accept=".pdf" onchange="if(this.files[0]){S.enc=this.files[0];draw()}">${S.enc?'<div style="display:flex;align-items:center;gap:10px"><span style="font-size:22">📋</span><div><p style="font-size:12px;font-weight:600;color:var(--grn)">Encircle loaded</p><p style="font-size:11px;color:var(--dim);margin-top:2px">'+S.enc.name+'</p></div></div>':'<div style="font-size:28px;opacity:.4;margin-bottom:8px">📋</div><p style="font-size:13px;font-weight:600">Encircle report</p><p style="font-size:11px;color:var(--dim);margin-top:4px">Field documentation PDF</p>'}</div>`;
     h+=`<div style="border:2px dashed ${S.est?'var(--grn)':'var(--brd)'};border-radius:10px;padding:${S.est?'16px':'32px 16px'};text-align:${S.est?'left':'center'};cursor:pointer;background:${S.est?'var(--s1)':'transparent'}" onclick="document.getElementById('estF').click()"><input type="file" id="estF" accept=".pdf" onchange="if(this.files[0]){S.est=this.files[0];draw()}">${S.est?'<div style="display:flex;align-items:center;gap:10px"><span style="font-size:22">📊</span><div><p style="font-size:12px;font-weight:600;color:var(--grn)">Estimate loaded</p><p style="font-size:11px;color:var(--dim);margin-top:2px">'+S.est.name+'</p></div></div>':'<div style="font-size:28px;opacity:.4;margin-bottom:8px">📊</div><p style="font-size:13px;font-weight:600">Original Xactimate estimate</p><p style="font-size:11px;color:var(--dim);margin-top:4px">Submitted estimate PDF</p>'}</div></div>`;
-    // API Key status
-    if(!S.apiKey){
-      h+=`<div style="margin-bottom:14px;padding:12px 16px;border-radius:8px;background:rgba(229,57,53,0.06);border:1px solid rgba(229,57,53,0.2)"><div class="mono" style="font-size:11px;color:var(--red);font-weight:700;margin-bottom:8px;text-transform:uppercase">⚠ API Key Required</div><div style="display:flex;gap:8px"><input type="password" id="apiKeyIn" placeholder="sk-ant-api03-..." style="flex:1;font-size:12px;font-family:'JetBrains Mono',monospace"><button style="padding:6px 14px;border-radius:6px;border:none;background:var(--navy);color:#fff;font-size:11px;font-weight:700;cursor:pointer;font-family:'JetBrains Mono',monospace" onclick="var v=document.getElementById('apiKeyIn').value.trim();if(v){S.apiKey=v;localStorage.setItem('jg_key',v);draw()}">Save</button></div><p style="font-size:10px;color:var(--dim);margin-top:6px">Anthropic API key — saved to browser. Get one at console.anthropic.com</p></div>`;
+    // AI sign-in status
+    if(!S.aiReady){
+      h+=S.aiReady===null?`<div class="mono" style="margin-bottom:10px;font-size:10px;color:var(--dim)">Checking your sign-in...</div>`:`<div style="margin-bottom:14px;padding:12px 16px;border-radius:8px;background:rgba(229,57,53,0.06);border:1px solid rgba(229,57,53,0.2)"><div style="font-size:13px;font-weight:700;margin-bottom:8px">Sign in again to use the AI tools</div><button style="padding:8px 14px;border-radius:6px;border:none;background:var(--navy);color:#fff;font-size:12px;font-weight:700;cursor:pointer" onclick="JGAI.signIn()">Sign in with Google</button></div>`;
     } else {
-      h+=`<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:var(--grn);display:inline-block"></span><span class="mono" style="font-size:10px;color:var(--dim)">API key loaded (${S.apiKey.substring(0,12)}...)</span><span style="font-size:10px;color:var(--dim);cursor:pointer;text-decoration:underline" onclick="S.apiKey='';localStorage.removeItem('jg_key');draw()">change</span></div>`;
+      h+=`<div style="margin-bottom:10px;display:flex;align-items:center;gap:8px"><span style="width:8px;height:8px;border-radius:50%;background:var(--grn);display:inline-block"></span><span class="mono" style="font-size:10px;color:var(--dim)">AI ready</span></div>`;
     }
-    h+=`<button style="width:100%;padding:14px;border-radius:8px;border:none;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;cursor:pointer;background:${S.enc&&S.est&&S.apiKey&&!S.busy?'linear-gradient(135deg,var(--acc),#C97A08)':'var(--mut)'};color:${S.enc&&S.est&&S.apiKey&&!S.busy?'#000':'var(--dim)'}" onclick="runPass1()" ${S.busy?'disabled':''}>${S.busy?'Analyzing...':'Run QA Review — Pass 1 ⟶'}</button>`;
+    h+=`<button style="width:100%;padding:14px;border-radius:8px;border:none;font-family:'JetBrains Mono',monospace;font-size:14px;font-weight:700;cursor:pointer;background:${S.enc&&S.est&&S.aiReady&&!S.busy?'linear-gradient(135deg,var(--acc),#C97A08)':'var(--mut)'};color:${S.enc&&S.est&&S.aiReady&&!S.busy?'#000':'var(--dim)'}" onclick="runPass1()" ${S.busy?'disabled':''}>${S.busy?'Analyzing...':'Run QA Review — Pass 1 ⟶'}</button>`;
     if(S.busy&&S.prog)h+=`<div style="margin-top:12px;padding:12px;border-radius:6px;background:var(--s1);border:1px solid rgba(232,147,12,0.2);display:flex;align-items:center;gap:10px"><div style="width:16px;height:16px;border:2px solid var(--acc);border-top-color:transparent;border-radius:50%;animation:spin .8s linear infinite;flex-shrink:0"></div><span style="font-size:12px;color:var(--acc);font-family:'JetBrains Mono',monospace">${S.prog}</span></div>`;
     if(S.err)h+=`<div style="margin-top:12px;padding:10px;border-radius:6px;background:var(--redD);border:1px solid rgba(229,57,53,0.2);color:var(--red);font-size:12px">${S.err}</div>`;
   }
@@ -2114,10 +2090,9 @@ draw()
     // Auth
     var k=localStorage.getItem('jg_platform_user'),e=localStorage.getItem('jg_platform_exp');
     if(k&&e&&Date.now()<parseInt(e)){
-      try{var u=JSON.parse(k);S.apiKey=localStorage.getItem('jg_key')||'';}catch(ex){}
+      try{var u=JSON.parse(k);}catch(ex){}
     }
-    // Load API key from Supabase
-    loadApiKey();
+    checkAI();
   }
   if(document.readyState==='loading'){
     document.addEventListener('DOMContentLoaded',init);

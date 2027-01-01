@@ -3,6 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <script src="jg-session.js?v=1"></script>
+<script src="jg-ai.js?v=1"></script>
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>JG Restoration — Adjuster Intelligence</title>
 <link rel="icon" type="image/png" href="https://jgimprovements-arch.github.io/jg-dispatch/logo.png">
@@ -125,7 +126,7 @@ var state = {
   analyzing: false, analysisResult: null,
   tab: 'overview',
   filterCarrier: '', filterAdjuster: '',
-  apiKey: localStorage.getItem('jg_key')||''
+  aiReady: false
 };
 
 async function sbFetch(path){
@@ -219,7 +220,7 @@ function computeMetrics(){
 function fmt(n){ return '$'+Math.round(n).toLocaleString(); }
 
 async function runAIAnalysis(){
-  if(!state.apiKey||state.analyzing||!state.filtered.length) return;
+  if(!state.aiReady||state.analyzing||!state.filtered.length) return;
   state.analyzing=true; state.analysisResult=null; render();
   try{
     var m = computeMetrics();
@@ -229,15 +230,11 @@ async function runAIAnalysis(){
       outcomes: {paid_full:m.paidFull,paid_partial:m.paidPartial,pending:m.pending,denied:m.denied},
       carriers: m.carrierList.map(c=>({carrier:c.name,rebuttals:c.count,invoiced:c.invoiced,collected:c.collected,recovery:c.recovery+'%',avg_days:c.avgDays}))
     },null,2);
-    var r = await fetch('https://api.anthropic.com/v1/messages',{
-      method:'POST',
-      headers:{'Content-Type':'application/json','x-api-key':state.apiKey,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
-      body:JSON.stringify({
+    var r = await JGAI.send({
         model:'claude-sonnet-4-6',max_tokens:2000,
         system:'You are a claims analyst for JG Restoration, a Wisconsin restoration company. Analyze rebuttal payment outcomes and carrier behavior. Focus on which carriers pay defended rebuttals, recovery rates, speed of payment, and tactical recommendations. Be concise. Use markdown sections.',
         messages:[{role:'user',content:'Analyze this rebuttal payment intelligence and give tactical recommendations:\n\n'+summary}]
-      })
-    });
+      });
     if(r.ok){ var d=await r.json(); state.analysisResult=d.content.filter(b=>b.type==='text').map(b=>b.text).join(''); }
     else state.analysisResult='Analysis failed ('+r.status+').';
   }catch(e){ state.analysisResult='Analysis failed: '+e.message; }
@@ -272,7 +269,7 @@ function render(){
   h+='<div class="hero-sub">'+(state.rebuttals.length)+' rebuttals tracked · payment data synced from QuickBooks</div>';
   h+='</div><div class="hero-actions">';
   h+='<button class="hero-btn" onclick="loadRebuttals()">↻ Refresh</button>';
-  h+='<button class="hero-btn gold" onclick="runAIAnalysis()" '+(state.analyzing||!state.apiKey||!state.filtered.length?'disabled':'')+'>'+(state.analyzing?'Analyzing…':'🧠 Run AI Analysis')+'</button>';
+  h+='<button class="hero-btn gold" onclick="runAIAnalysis()" '+(state.analyzing||!state.aiReady||!state.filtered.length?'disabled':'')+'>'+(state.analyzing?'Analyzing…':'🧠 Run AI Analysis')+'</button>';
   h+='</div></div>';
 
   if(m){
@@ -371,7 +368,7 @@ document.addEventListener('DOMContentLoaded',function(){
   jgCheckAuth();
   var u=JSON.parse(localStorage.getItem('jg_platform_user')||'null');
   if(u) jgShowUser(u);
-  var key=localStorage.getItem('jg_key'); if(key) state.apiKey=key;
+  JGAI.ready().then(function(ok){ state.aiReady=ok; render(); });
   loadRebuttals();
 });
 </script>
