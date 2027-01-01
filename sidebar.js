@@ -37,13 +37,16 @@
     { label: 'Admin Panel',         icon: '🛡',  url: 'admin.html',           key: 'admin',           allow: ['Admin'], main: ['Admin'] },
     { label: 'Fleet',               icon: '🚐',  url: 'vehicles.html',        key: 'fleet',           allow: [PM, 'Office', 'Admin'], main: [] },
     { label: 'Time Reports',        icon: '📊',  url: 'time_reports.html',    key: 'time_reports',    allow: [PM, 'Office', 'Admin'], main: ['Payroll'] },
-    { label: 'QA Review',           icon: '🔍',  url: 'qa.html',              key: 'qa',              allow: [PM, 'Estimator', 'Office', 'Admin'], main: [] },
-    { label: 'Adjuster Rebuttal',   icon: '⚖️',  url: 'adjuster.html',        key: 'adjuster',        allow: [PM, 'Estimator', 'Office', 'Admin'], main: ['Estimator'] },
-    { label: 'Recon Estimate',      icon: '🏗️',  url: 'recon.html',           key: 'recon',           allow: [PM, 'Estimator', 'Admin'], main: ['Estimator'] },
-    { label: 'Adjuster Intel',      icon: '🧠',  url: 'intelligence.html',    key: 'intelligence',    allow: [PM, 'Estimator', 'Office', 'Admin'], main: [] },
+    { label: 'QA Review',           icon: '🔍',  url: 'qa.html',              key: 'qa',              allow: [PM, 'Estimator', 'Office', 'Admin'], main: [], group: 'ai' },
+    { label: 'Adjuster Rebuttal',   icon: '⚖️',  url: 'adjuster.html',        key: 'adjuster',        allow: [PM, 'Estimator', 'Office', 'Admin'], main: ['Estimator'], group: 'ai' },
+    { label: 'Recon Estimate',      icon: '🏗️',  url: 'recon.html',           key: 'recon',           allow: [PM, 'Estimator', 'Admin'], main: ['Estimator'], group: 'ai' },
+    { label: 'Adjuster Intel',      icon: '🧠',  url: 'intelligence.html',    key: 'intelligence',    allow: [PM, 'Estimator', 'Office', 'Admin'], main: [], group: 'ai' },
     { label: 'PM Performance',      icon: '🏆',  url: 'pm_dashboard.html',    key: 'pm_dashboard',    allow: [PM, 'Office', 'Admin'], main: [] },
     { label: 'Job Showcase',        icon: '🗺',  url: 'showcase.html',        key: 'showcase',        allow: [PM, 'Sales', 'Office', 'Admin'], main: ['Office', 'Admin'], officeOnly: true }
   ];
+  // group 'ai': these pages share one menu item, AI Tools, and show each other as tabs across the top.
+  // Each page keeps its own key, so the Access tab still decides page by page who gets which tab.
+  var AI_TOOLS = { label: 'AI Tools', icon: '🤖' };
   // officeOnly: platform menu only. Left out of the Time Clock page and anything opened as a phone app.
   var IN_APP = /\/timeclock\.html$/.test(location.pathname) || navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);
   if (IN_APP) SIDEBAR_MENU = SIDEBAR_MENU.filter(function (m) { return !m.officeOnly; });
@@ -58,19 +61,35 @@
   function profile() { var p = read('jg_menu_profile'); return p && p.email === myEmail() && p.roles && p.roles.length ? p : null; }
   function overlap(a, b) { return (a || []).some(function (x) { return (b || []).indexOf(x) !== -1; }); }
 
-  // Returns { main, more }. When we don't know who this is, show everything rather than hide work.
+  // Returns { main, more, ai }. When we don't know who this is, show everything rather than hide work.
+  // ai: the AI pages this person may use. They become one AI Tools item, where the first of them would have been.
   function menuFor(p) {
-    if (!p) return { main: SIDEBAR_MENU.slice(), more: [] };
+    var ai = [], group = null;
+    if (!p) { ai = SIDEBAR_MENU.filter(function (m) { return m.group === 'ai'; }); return { main: SIDEBAR_MENU.filter(function (m) { return m.group !== 'ai' || m === ai[0]; }).map(function (m) { return m === ai[0] ? aiItem(ai) : m; }), more: [], ai: ai }; }
     var set = p.settings || {}, extra = set['_emp_' + p.id] || [], deny = set['_deny_' + p.id] || [];
-    var out = { main: [], more: [] };
+    var out = { main: [], more: [], ai: ai }, order = [];
     SIDEBAR_MENU.forEach(function (m) {
       if (deny.indexOf(m.key) !== -1) return;
       var given = extra.indexOf(m.key) !== -1;
       if (!given && !overlap(p.roles, set[m.key] || m.allow) && !overlap(p.roles, m.always)) return;
-      out[overlap(p.roles, m.main) ? 'main' : 'more'].push(m);
+      if (m.group === 'ai') {
+        ai.push(m);
+        if (!group) { group = {}; order.push({ item: group, main: false }); }
+        if (overlap(p.roles, m.main)) order.filter(function (o) { return o.item === group; })[0].main = true;
+        return;
+      }
+      order.push({ item: m, main: overlap(p.roles, m.main) });
     });
+    order.forEach(function (o) { out[o.main ? 'main' : 'more'].push(o.item === group ? aiItem(ai) : o.item); });
     if (out.more.length === 1) { out.main = out.main.concat(out.more); out.more = []; }
     return out;
+  }
+
+  // AI Tools opens the tab this person used last, or their first one. On one of the tabs it points at that tab.
+  function aiItem(ai) {
+    var last = null; try { last = localStorage.getItem('jg_ai_tab'); } catch (e) {}
+    var is = function (url) { return ai.filter(function (m) { return m.url === url; })[0]; }, go = is(currentFilename()) || is(last) || ai[0];
+    return { label: AI_TOOLS.label, icon: AI_TOOLS.icon, url: go.url, urls: ai.map(function (m) { return m.url; }) };
   }
 
   function refreshProfile() {
@@ -118,6 +137,13 @@
 #jg-sidebar .sb-user-label{opacity:0;transition:opacity .15s .05s;overflow:hidden;}
 #jg-sidebar:hover .sb-user-label,#jg-sidebar.expanded .sb-user-label{opacity:1;}
 body{padding-left:48px;box-sizing:border-box;}
+#jg-ai-tabs{display:flex;flex-wrap:wrap;justify-content:center;gap:8px;margin:0 auto 16px;max-width:920px;font-family:'DM Sans',system-ui,sans-serif;}
+#jg-ai-tabs a{display:flex;align-items:center;justify-content:center;gap:8px;box-sizing:border-box;min-height:44px;padding:0 18px;border:1px solid #c9d3de;border-radius:8px;background:#fff;color:#0d2d5e;font-size:15px;font-weight:600;line-height:1.2;text-decoration:none;}
+#jg-ai-tabs a:hover{border-color:#0d2d5e;}
+#jg-ai-tabs a[aria-current]{background:#0d2d5e;border-color:#0d2d5e;color:#fff;}
+#jg-ai-tabs a:focus-visible{outline:3px solid #e85d04;outline-offset:2px;}
+@media(max-width:700px){#jg-ai-tabs{display:grid;grid-template-columns:1fr 1fr;margin-left:10px;}#jg-ai-tabs a{padding:6px 8px;font-size:14px;}}
+@media print{#jg-ai-tabs{display:none;}}
 `;
 
   // ── DETERMINE ACTIVE PAGE ──
@@ -135,14 +161,14 @@ body{padding-left:48px;box-sizing:border-box;}
     var html = '<div class="sb-logo"><img src="https://jgimprovements-arch.github.io/jg-dispatch/logo.png" alt="JG"></div>';
 
     var link = function (item) {
-      var isActive = item.url === activePage;
+      var isActive = (item.urls || [item.url]).indexOf(activePage) !== -1;
       return '<a href="' + item.url + '" class="sb-lnk' + (isActive ? ' active' : '') + '">' +
         '<span class="sb-icon">' + item.icon + '</span><span class="sb-label">' + item.label + '</span></a>';
     };
     var menu = menuFor(profile());
     html += menu.main.map(link).join('');
     if (menu.more.length) {
-      var open = menu.more.some(function (m) { return m.url === activePage; });
+      var open = menu.more.some(function (m) { return (m.urls || [m.url]).indexOf(activePage) !== -1; });
       html += '<button type="button" class="sb-lnk sb-more" aria-expanded="' + open + '" onclick="var o=this.getAttribute(\'aria-expanded\')!==\'true\';this.setAttribute(\'aria-expanded\',o);this.nextElementSibling.hidden=!o;">' +
         '<span class="sb-icon">⋯</span><span class="sb-label">More</span></button>' +
         '<div class="sb-more-list"' + (open ? '' : ' hidden') + '>' + menu.more.map(link).join('') + '</div>';
@@ -173,6 +199,35 @@ body{padding-left:48px;box-sizing:border-box;}
     nav.id = 'jg-sidebar';
     nav.innerHTML = buildSidebarHtml();
     document.body.insertBefore(nav, document.body.firstChild);
+    injectAiTabs();
+  }
+
+  // ── AI TOOLS TABS ── on the AI pages only. Each tab is its own page, so a tab is an ordinary link.
+  var aiTouched = false;   // something was typed or added on this page, which opening another tab would lose
+  function injectAiTabs() {
+    var here = currentFilename(), old = document.getElementById('jg-ai-tabs');
+    var mine = SIDEBAR_MENU.some(function (m) { return m.group === 'ai' && m.url === here; });
+    var ai = mine ? menuFor(profile()).ai : [];
+    if (ai.some(function (m) { return m.url === here; })) { try { localStorage.setItem('jg_ai_tab', here); } catch (e) {} }
+    var html = ai.map(function (m) {
+      return '<a href="' + m.url + '"' + (m.url === here ? ' aria-current="page"' : '') + '><span aria-hidden="true">' + m.icon + '</span>' + m.label + '</a>';
+    }).join('');
+    if (old) { if (old.innerHTML === html) return; old.remove(); }
+    if (!ai.length) return;
+    var bar = document.createElement('nav');
+    bar.id = 'jg-ai-tabs'; bar.setAttribute('aria-label', 'AI Tools'); bar.innerHTML = html;
+    bar.addEventListener('click', function (e) {
+      var a = e.target.closest('a'); if (!a || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (a.hasAttribute('aria-current')) { e.preventDefault(); return; }
+      if (aiTouched && !confirm('Open ' + a.textContent.replace(/^\W+/, '') + '? Anything you typed or added here that is not saved will be lost.')) e.preventDefault();
+    });
+    var side = document.getElementById('jg-sidebar');
+    document.body.insertBefore(bar, side ? side.nextSibling : document.body.firstChild);
+    if (!injectAiTabs.on) {
+      injectAiTabs.on = true;
+      // The project search box on Adjuster Intel only filters a list, so it has nothing to lose.
+      if (here !== 'intelligence.html') ['input', 'change', 'drop'].forEach(function (t) { document.addEventListener(t, function (e) { if (!e.target.closest || !e.target.closest('#jg-help-panel')) aiTouched = true; }, true); });
+    }
   }
 
   // ── USER NAME POPULATION ──
@@ -240,7 +295,8 @@ body{padding-left:48px;box-sizing:border-box;}
     refresh: tryPopulateUser,
     setActive: function(filename) {
       document.querySelectorAll('#jg-sidebar a.sb-lnk').forEach(function(a) {
-        a.classList.toggle('active', a.getAttribute('href').split('?')[0] === filename);
+        var ai = SIDEBAR_MENU.filter(function (m) { return m.group === 'ai'; }).map(function (m) { return m.url; }), url = a.getAttribute('href').split('?')[0];
+        a.classList.toggle('active', url === filename || (ai.indexOf(url) !== -1 && ai.indexOf(filename) !== -1));
       });
     },
     menu: SIDEBAR_MENU,
