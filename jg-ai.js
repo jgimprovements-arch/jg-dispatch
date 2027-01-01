@@ -1,5 +1,5 @@
 /**
- * JG Platform - AI calls  (jg-ai.js v1)
+ * JG Platform - AI calls  (jg-ai.js v2)
  *
  * The Claude API key is NOT in the browser. Pages call JGAI.send(body), which goes
  * to the jg-anthropic-proxy Worker with the employee's verified Google sign-in. The
@@ -27,6 +27,17 @@
       var saved = JSON.parse(localStorage.getItem('jg_sb_session') || 'null');
       return (saved && saved.access_token) || null;
     }).catch(function () { return null; });
+  }
+
+  // Tell the page when someone finishes a Google sign-in without a reload.
+  var waiting = [];
+  if (window.JGSession) {
+    var capture = JGSession.capture;
+    JGSession.capture = function (response) {
+      var out = capture(response);
+      JGSession.status().catch(function () {}).then(function () { waiting.forEach(function (f) { f(); }); });
+      return out;
+    };
   }
 
   function jsonResponse(status, body) {
@@ -91,11 +102,14 @@
       });
       return res.ok ? collect(res) : res;
     },
-    // Back to the Google sign-in box on this page.
+    // Runs f after a Google sign-in on this page.
+    onSignIn: function (f) { waiting.push(f); },
+    // Opens this page's Google sign-in box.
     signIn: function () {
       ['jg_platform_user', 'jg_platform_exp'].forEach(function (k) { localStorage.removeItem(k); });
       if (window.JGSession) JGSession.signOut();
-      location.reload();
+      var box = document.getElementById('jg-login');
+      if (box) box.style.display = 'flex'; else location.href = 'hub.html';
     }
   };
 })();
