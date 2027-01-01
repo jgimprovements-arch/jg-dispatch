@@ -34,7 +34,9 @@
         // The copied header stays put here, so the map gets the room. Links to other sites open in a new tab.
         var st = d.createElement('style'); st.textContent = 'header{position:static!important}'; d.head.appendChild(st);
         d.addEventListener('click', function (e) { var a = e.composedPath().filter(function (n) { return n.tagName === 'A' && n.href; })[0]; if (a && /^https?:/.test(a.href) && a.origin !== location.origin) { a.target = '_blank'; a.rel = 'noopener'; } }, true);
-        aim();
+        // The page grows when the map arrives, so aim again each time it does, until the person takes over.
+        var hands = false, off = function () { hands = true; }; ['wheel', 'pointerdown', 'touchstart', 'keydown'].forEach(function (n) { d.addEventListener(n, off, { passive: true, capture: true }); });
+        aim(); new ResizeObserver(function () { if (!hands) aim(); }).observe(d.body);
       } catch (e) {}
     };
     host.querySelectorAll('.set button').forEach(function (b) { b.onclick = function () {
