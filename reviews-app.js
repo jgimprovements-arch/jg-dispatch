@@ -132,7 +132,7 @@
       if (r.done) h += '<p class="rv-none">' + (r.done === 'answered' ? 'Marked as answered' : 'Marked as no reply needed') + (r.done_at ? ', ' + day(r.done_at) : '') + '.</p>';
       if (r.gone_at) h += '<p class="rv-none">No longer on Google.</p>';
       if (!answered(r) && !r.gone_at) {
-        if (moving(r)) h += '<p class="rv-flag" role="status">Posting your reply to Google. This takes about a minute.</p>';
+        if (moving(r)) h += '<p class="rv-flag" role="status">Sent to Google, which checks a reply before it shows. This can take a few minutes, and you can leave this page.</p>';
         else if (x && x.status === 'unsure') h += '<div class="rv-bad" role="alert">' + esc('The reply may or may not be on Google. ' + (x.error || '') + ' Look there before you send it again.') + '</div>';
         else if (x && x.status === 'failed') h += '<div class="rv-bad" role="alert">' + esc('The last reply did not go out. ' + (x.error || '')) + '</div>';
       }
