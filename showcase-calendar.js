@@ -31,7 +31,7 @@
     '.scc .row{display:grid;grid-template-columns:72px minmax(0,1fr);gap:10px;align-items:center;width:100%;padding:8px;border:1px solid var(--line);border-radius:8px;background:#fff;text-align:left;cursor:pointer;font-size:14px}.scc .row img,.scc .row .no{width:72px;height:56px;object-fit:cover;border-radius:6px;display:block;background:var(--ground)}.scc .row b{display:block;font-size:15px}.scc .row small{display:block;color:var(--soft);font-size:14px}' +
     '.scc .pics{display:flex;gap:8px;overflow-x:auto;padding:4px}.scc .pics button{flex:none;padding:0;border:3px solid transparent;border-radius:9px;background:none;cursor:pointer}.scc .pics button[aria-pressed=true]{border-color:var(--orange)}.scc .pics img{display:block;width:104px;height:80px;object-fit:cover;border-radius:6px}' +
     '.scc .days{display:flex;flex-wrap:wrap;gap:6px}.scc .days label{display:flex;gap:6px;align-items:center;min-height:44px;padding:0 10px;border:1px solid var(--line);border-radius:8px;font-weight:400}.scc .days input{width:20px;height:20px;accent-color:var(--navy)}.scc .out-row{display:grid;gap:8px;padding:12px;border:1px solid var(--line);border-radius:8px}.scc .bad{color:#a32020}.scc .good{color:#1c6b3a}' +
-    '.scv{display:flex;gap:8px;margin:0 0 18px}.scv button{min-height:44px;padding:0 20px;border:1px solid #cdd7e1;border-radius:8px;background:#fff;color:#16263b;font:600 16px "DM Sans",system-ui,sans-serif;cursor:pointer}.scv button[aria-pressed=true]{background:#0d2d5e;border-color:#0d2d5e;color:#fff}' +
+    '.scv{display:flex;flex-wrap:wrap;gap:8px;margin:0 0 18px}.scv button{min-height:44px;padding:0 20px;border:1px solid #cdd7e1;border-radius:8px;background:#fff;color:#16263b;font:600 16px "DM Sans",system-ui,sans-serif;cursor:pointer}.scv button[aria-pressed=true]{background:#0d2d5e;border-color:#0d2d5e;color:#fff}' +
     '@media(min-width:1180px){.scc .wide{grid-template-columns:minmax(0,1fr) 380px}.scc .side{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto}}' +
     '@media(max-width:899px){.scc .grid{grid-template-columns:minmax(0,1fr)}.scc .dow,.scc .day.empty{display:none}.scc .day{min-height:0;padding:10px}.scc .num i{display:inline}.scc .chip{grid-template-columns:84px minmax(0,1fr);align-items:start}.scc .chip img{height:64px}.scc .side{order:-1}}';
 
@@ -217,12 +217,13 @@
     return { show: show };
   }
 
-  // The two buttons at the top of the page: Jobs, and Social calendar.
-  function tabs(nav, jobs, cal, open) {
-    nav.innerHTML = '<button type="button" data-v="jobs">Jobs</button><button type="button" data-v="calendar">Social calendar</button>'; nav.className = 'scv';
-    var go = function (v) { jobs.hidden = v === 'calendar'; cal.hidden = v !== 'calendar'; nav.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === v); }); if (v === 'calendar') open(); };
-    nav.querySelectorAll('button').forEach(function (b) { b.onclick = function () { history.replaceState(null, '', b.dataset.v === 'calendar' ? '#calendar' : location.pathname); go(b.dataset.v); }; });
-    go(location.hash === '#calendar' ? 'calendar' : 'jobs');
+  // The buttons at the top of the page. list: [address word, label, panel, what to do when it opens]. The first one is the page itself.
+  function tabs(nav, list) {
+    nav.innerHTML = list.map(function (t) { return '<button type="button" data-v="' + t[0] + '">' + t[1] + '</button>'; }).join(''); nav.className = 'scv';
+    var want = function () { var h = location.hash.slice(1).split('/')[0]; return list.filter(function (t) { return t[0] === h; })[0] || list[0]; };
+    var go = function (t) { list.forEach(function (x) { x[2].hidden = x !== t; }); nav.querySelectorAll('button').forEach(function (b) { b.setAttribute('aria-pressed', b.dataset.v === t[0]); }); if (t[3]) t[3](); };
+    nav.querySelectorAll('button').forEach(function (b, i) { b.onclick = function () { history.replaceState(null, '', i ? '#' + list[i][0] : location.pathname); go(list[i]); }; });
+    addEventListener('hashchange', function () { go(want()); }); go(want());
   }
   window.JGCalendar = { start: start, tabs: tabs };
 })();

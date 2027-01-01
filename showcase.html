@@ -16,16 +16,19 @@ main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font
 #bring button{min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#0d2d5e;color:#fff;font:600 15px 'DM Sans',sans-serif;cursor:pointer}
 #jg-login{display:none;position:fixed;inset:0;background:rgba(13,29,60,.96);align-items:center;justify-content:center;z-index:9999}
 #jg-login>div{background:#fff;border-radius:16px;padding:36px;width:min(360px,92vw);text-align:center}
+#toast{position:fixed;left:50%;bottom:24px;transform:translateX(-50%);z-index:100001;max-width:min(520px,calc(100vw - 32px));padding:14px 20px;border-radius:10px;background:#0d2d5e;color:#fff;font-weight:600;box-shadow:0 6px 24px rgba(0,0,0,.3)}#toast:empty{display:none}
 </style>
 </head>
 <body>
 <main>
-  <h1>Job Showcase</h1><p>Put finished jobs on the website map. Only what you see in the card goes public.</p>
+  <h1>Job Showcase</h1><p id="about">Put finished jobs on the website map. Only what you see in the card goes public.</p>
   <div id="bring"><span id="bring-text"></span><button type="button" id="bring-go">Copy the photos over</button></div>
   <div id="views"></div>
   <div id="app"></div>
   <div id="cal" hidden></div>
+  <div id="rev" hidden></div>
 </main>
+<div id="toast" role="status"></div>
 <div id="jg-login"><div>
   <img src="logo.png" alt="" style="height:72px;margin-bottom:14px">
   <div style="font-size:19px;font-weight:700;color:#0d2d5e">JG Restoration</div>
@@ -35,8 +38,10 @@ main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font
   <div id="jg-login-err" style="font-size:14px;color:#a32020;margin-top:12px;min-height:20px"></div>
 </div></div>
 <script src="jg-map.js?v=1"></script>
-<script src="showcase-app.js?v=7"></script>
-<script src="showcase-calendar.js?v=3"></script>
+<script src="showcase-app.js?v=8"></script>
+<script src="showcase-calendar.js?v=4"></script>
+<script src="reviews-app.js?v=3"></script>
+<script src="jg-reviews.js?v=3"></script>
 <script>
 var SB = 'https://nuykvchgecpiuikoerze.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s', H = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
 var $ = function (id) { return document.getElementById(id); }, started = false;
@@ -83,6 +88,16 @@ var io = {
     return api('/rest/v1/rebuild_documents?select=file_url,rebuild_projects!inner(albi_job_number)&category=eq.Photos&mime_type=in.(image/jpeg,image/png)&rebuild_projects.albi_job_number=like.*' + encodeURIComponent(n) + '*&order=uploaded_at.desc&limit=60')
       .then(function (l) { return l.filter(function (x) { return JGShowcase.num(x.rebuild_projects.albi_job_number) === n && x.file_url.indexOf(SB + '/storage/') === 0; }).map(function (x) { return { url: x.file_url }; }); });
   },
+  // Review requests: the same records and the same window as the project page (jg-reviews.js).
+  reviewAsks: function (ref) { return rpc('review_history', { p_project: null, p_job: ref }); },
+  reviewProject: function (ref) { return api('/rest/v1/rebuild_projects?select=id,albi_project_id,customer_name,customer_phone,customer_email,market&albi_job_number=eq.' + encodeURIComponent(ref) + '&limit=1').then(function (l) { return l[0] || null; }); },
+  reviewSender: function () {
+    return rpc('jg_me', {}).then(function (m) { m = (Array.isArray(m) ? m[0] : m) || {}; if (!m.active) throw new Error('Sign out and back in, then try again.');
+      var r = m.roles || [], u = JSON.parse(localStorage.getItem('jg_platform_user') || '{}') || {};
+      return api('/rest/v1/employees?select=name,photo_url&id=eq.' + m.id + '&limit=1').catch(function () { return []; }).then(function (l) { var e = l[0] || {}; return { id: m.id, name: e.name || u.name || 'JG Restoration', photo: e.photo_url || null, role: r.indexOf('Project Manager') >= 0 ? 'pm' : r.indexOf('Admin') >= 0 ? 'admin' : 'office' }; }); });
+  },
+  reviewCreate: function (c, done) { JGReviews.create(c, { done: done }); },
+  reviewResend: function (id, done) { JGReviews.resend(id, { done: done }); },
   places: function () { return api('/rest/v1/showcase_places?select=*'); },
   drafts: function () { return api('/rest/v1/showcase_drafts?select=*&order=year.desc,month.desc&limit=1000'); },
   me: function () { return api('/rest/v1/rpc/showcase_can_publish', 'POST', {}).then(function (x) { return { canPublish: x === true }; }); },
@@ -136,6 +151,20 @@ var cal = {
   test: function () { return rpc('showcase_check_now', {}); },
   fix: function (id, ch, how) { return rpc('showcase_send_fix', { p_id: id, p_channel: ch, p_how: how }); }
 };
+// The Reviews tab. The server checks the person's role and the words again.
+var desk = {
+  reviews: function () { return api('/rest/v1/company_reviews?select=id,source,branch,reviewer,stars,recommends,body,link,reviewed_at,reply,reply_at,reply_state,old,edited_at,done,done_at,first_seen_at,gone_at&order=reviewed_at.desc.nullslast&limit=1000'); },
+  replies: function () { return api('/rest/v1/review_replies?select=review_id,status,error,started_at&order=started_at.desc&limit=1000'); },
+  desk: function () { return api('/rest/v1/review_desk?select=loaded,places,google_ok_at,facebook_ok_at').then(function (x) { if (!x[0]) throw new Error('Your sign-in isn\'t on the staff list.'); return x[0]; }); },
+  notes: function () { return api('/rest/v1/review_notes?select=id,title,body&kind=eq.trouble&cleared_at=is.null&order=opened_at.desc'); },
+  me: function () { return rpc('jg_me', {}).then(function (m) { m = (Array.isArray(m) ? m[0] : m) || {}; var r = m.roles || [], u = {}; try { u = JSON.parse(localStorage.getItem('jg_platform_user')) || {}; } catch (e) {} return { canPost: !!m.active && ['Admin', 'Office', 'Sales', 'Project Manager'].some(function (x) { return r.indexOf(x) >= 0; }), admin: !!m.active && r.indexOf('Admin') >= 0, owner: /^josh(\.greil)?@/i.test(u.email || '') }; }); },
+  words: function (t, low) { return rpc('review_words', { p_text: t, p_low: low }); },
+  post: function (id, t, sure) { return rpc('review_post', { p_id: id, p_text: t, p_sure: sure }); },
+  mark: function (id, how) { return rpc('review_mark', { p_id: id, p_how: how }); },
+  check: function () { return rpc('review_check_now', {}); },
+  write: function (p) { return JGAI.send({ model: 'claude-sonnet-4-6', max_tokens: 500, messages: [{ role: 'user', content: p }] }).then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.content) throw new Error((d.error && d.error.message) || 'The reply could not be written. Please try again.'); return d.content.map(function (c) { return c.text || ''; }).join(''); }); }); }
+};
+function toast(t) { $('toast').textContent = t; clearTimeout(toast.t); toast.t = setTimeout(function () { $('toast').textContent = ''; }, 7000); }
 // The RealWork photos: read from RealWork's public address, shrunk, stripped of location data, saved as our own.
 function wait(d) { return d.held_photos.filter(function (x) { return typeof x === 'string'; }); }
 function bring() {
@@ -159,7 +188,13 @@ function bring() {
     };
   }).catch(function () {});
 }
-function go() { if (started) return; started = true; $('jg-login').style.display = 'none'; cal.settings().catch(function () {}); app = JGShowcase.start($('app'), io); var c = JGCalendar.start($('cal'), cal); JGCalendar.tabs($('views'), $('app'), $('cal'), c.show); addEventListener('beforeunload', function (e) { if (app.dirty()) e.preventDefault(); }); bring(); }
+var ABOUT = { jobs: 'Put finished jobs on the website map. Only what you see in the card goes public.', reviews: 'Every Google review and Facebook recommendation, with a reply you can edit. Nothing goes out until someone presses Post.' };
+function go() {
+  if (started) return; started = true; $('jg-login').style.display = 'none'; cal.settings().catch(function () {}); app = JGShowcase.start($('app'), io);
+  var c = JGCalendar.start($('cal'), cal), d = null, about = function (k) { $('about').textContent = ABOUT[k]; };
+  JGCalendar.tabs($('views'), [['jobs', 'Jobs', $('app'), function () { about('jobs'); }], ['calendar', 'Social calendar', $('cal'), function () { about('jobs'); c.show(); }], ['reviews', 'Reviews', $('rev'), function () { about('reviews'); d = d || JGReviewDesk.start($('rev'), desk); }]]);
+  addEventListener('beforeunload', function (e) { if (app.dirty() || d && d.dirty()) e.preventDefault(); }); bring();
+}
 function jgGoogleCb(r) {
   var p = JSON.parse(atob((window.JGSession ? JGSession.capture(r) : r.credential).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
   if (!/@jg-restoration\.com$/.test(p.email)) { $('jg-login-err').textContent = 'Use your @jg-restoration.com account.'; return; }
@@ -168,6 +203,6 @@ function jgGoogleCb(r) {
 }
 if (localStorage.getItem('jg_platform_user') && Number(localStorage.getItem('jg_platform_exp')) > Date.now() && localStorage.getItem('jg_sb_session')) go(); else $('jg-login').style.display = 'flex';
 </script>
-<script src="sidebar.js?v=20261231-2"></script>
+<script src="sidebar.js?v=20270101-2"></script>
 </body>
 </html>

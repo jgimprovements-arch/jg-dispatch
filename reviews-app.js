@@ -1,5 +1,5 @@
 /**
- * JG Platform - Reviews page. Google reviews and Facebook recommendations, with a written reply to edit and approve.
+ * JG Platform - the Reviews tab in Job Showcase. Google reviews and Facebook recommendations, with a written reply to edit and approve.
  * Nothing goes out by itself: a reply reaches Google only when someone presses "Post to Google" on its final words.
  * The server checks the person's role and the words again (review_post), so this page is not the lock.
  */
@@ -203,7 +203,7 @@
 
     // A link from an alert email opens that review.
     function jump() {
-      var id = ''; try { id = decodeURIComponent(location.hash.slice(1)); } catch (e) {}
+      var id = ''; try { id = decodeURIComponent(location.hash.replace(/^#(reviews\/?)?/, '')); } catch (e) {}
       var r = S.all.filter(function (x) { return x.id === id; })[0]; if (!r) return; S.place = S.stars = ''; S.tab = tabOf(r) === 'gone' ? 'all' : tabOf(r); S.want = id;
       box.querySelector('#rv-place').value = box.querySelector('#rv-stars').value = '';
     }

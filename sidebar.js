@@ -42,8 +42,7 @@
     { label: 'Recon Estimate',      icon: '🏗️',  url: 'recon.html',           key: 'recon',           allow: [PM, 'Estimator', 'Admin'], main: ['Estimator'] },
     { label: 'Adjuster Intel',      icon: '🧠',  url: 'intelligence.html',    key: 'intelligence',    allow: [PM, 'Estimator', 'Office', 'Admin'], main: [] },
     { label: 'PM Performance',      icon: '🏆',  url: 'pm_dashboard.html',    key: 'pm_dashboard',    allow: [PM, 'Office', 'Admin'], main: [] },
-    { label: 'Job Showcase',        icon: '🗺',  url: 'showcase.html',        key: 'showcase',        allow: [PM, 'Sales', 'Office', 'Admin'], main: ['Office'], officeOnly: true },
-    { label: 'Reviews',             icon: '⭐',  url: 'reviews.html',         key: 'reviews',         allow: [PM, 'Sales', 'Office', 'Admin'], main: ['Office', 'Admin'], officeOnly: true }
+    { label: 'Job Showcase',        icon: '🗺',  url: 'showcase.html',        key: 'showcase',        allow: [PM, 'Sales', 'Office', 'Admin'], main: ['Office', 'Admin'], officeOnly: true }
   ];
   // officeOnly: platform menu only. Left out of the Time Clock page and anything opened as a phone app.
   var IN_APP = /\/timeclock\.html$/.test(location.pathname) || navigator.standalone === true || !!(window.matchMedia && matchMedia('(display-mode: standalone)').matches);

@@ -55,10 +55,11 @@
   // ---- Albi jobs and Google reviews, for the staff screen only ----
   var KIND = { 'Water Mitigation': 'water', 'CAT3': 'water', 'Fire Mitigation': 'fire', 'Mold': 'mold', 'Board Up': 'boardup', 'Contents': 'cleaning', 'General Clean': 'cleaning', 'Reconstruction': 'rebuild', 'Roofing/Exterior': 'roofing' };
   function num(ref) { var m = String(ref || '').match(/\d{3,}/g); return m ? m[m.length - 1] : ''; }
-  // One Albi job as the staff screen needs it. Name and street are shown, never saved or published.
+  // One Albi job as the staff screen needs it. Name and street are shown, never saved or published. Phone and email only fill in a review request.
   function fromAlbi(p, places) {
     var city = String(p.city || '').trim(), at = String(p.createdAt || ''), zip = String(p.zipCode || p.zip || '').slice(0, 5), spot = places.filter(function (x) { return x.name.toLowerCase() === city.toLowerCase(); })[0];
     return { num: num(p.name), ref: String(p.name || ''), who: p.customerName || '', street: p.address1 || '', city: city, zip: zip, type: p.projectType || '', stage: p.status || '', made: at.slice(0, 10), url: /^https:\/\/app\.albiware\.com\//.test(p.url || '') ? p.url : '',
+      id: String(p.id || p.projectId || ''), phone: p.customerPhoneNumber || '', mail: p.customerEmail || '', office: /stevens|point/i.test(p.location || p.locationId || '') ? 'stevens_point' : /appleton/i.test(p.location || p.locationId || '') ? 'appleton' : '',
       service: KIND[p.projectType] || '', place_id: spot ? spot.id : '', year: Number(at.slice(0, 4)) || null, month: Number(at.slice(5, 7)) || null, sensitive: false, out: /lost|cancel/i.test(p.status || '') || p.projectType === 'Biohazard' };
   }
   // Takes the reviewer's own name out of our reply before it goes on the website.
@@ -96,6 +97,7 @@
     '.sc-drop{display:grid;place-items:center;min-height:96px;border:2px dashed #9fb0c0;border-radius:8px;background:var(--ground);text-align:center;padding:14px;cursor:pointer;font-weight:600}.sc-drop.over{border-color:var(--orange)}.sc-drop input{position:absolute;opacity:0;width:1px;height:1px}' +
     '.sc-checks{list-style:none;margin:0;padding:0;display:grid;gap:8px;font-size:15px}.sc-checks li{display:grid;grid-template-columns:24px minmax(0,1fr);gap:8px}.sc-checks .y{color:#1c6b3a}.sc-checks .n{color:#a32020}.sc-checks .l{color:#8a4b00}' +
     '.sc-from{display:grid;gap:8px;padding:14px 16px;border:1px solid var(--line);border-radius:10px;background:#f4f8fc}.sc-from p{margin:0}.sc-strip{display:flex;gap:8px;overflow-x:auto;padding:8px 0}.sc-strip button{flex:none;padding:0;border:0;background:none;cursor:pointer}.sc-strip button:disabled{opacity:.4}.sc-strip img{display:block;width:104px;height:80px;object-fit:cover;border-radius:8px}a.sc-btn{display:inline-flex;align-items:center;text-decoration:none}.sc-meta{margin:0;color:#a84300}' +
+    '.sc-ask{display:flex;flex-wrap:wrap;gap:8px 12px;align-items:center;padding:10px 0;border-top:1px solid var(--line);border-bottom:1px solid var(--line)}.sc-ask p{flex:1 1 220px;font-size:15px}.sc-ask .bad{color:#a32020}' +
     '.sc-see{display:grid;gap:14px;align-content:start}.sc-note{margin:0;min-height:24px;font-size:15px;color:var(--soft)}.sc-note.bad{color:#a32020}' +
     '.sc :focus-visible,.sc-drop:focus-within{outline:3px solid #1f8fd1;outline-offset:2px}' +
     '@media(min-width:900px){.sc-items{max-height:900px}.sc-cols{grid-template-columns:270px minmax(0,1fr)}.sc-see{grid-column:2}}@media(min-width:1180px){.sc-cols{grid-template-columns:270px minmax(0,1.35fr) minmax(0,1fr)}.sc-see{grid-column:auto;position:sticky;top:16px}}';
@@ -112,7 +114,7 @@
     var fullOf = function (d) { return [whoOf(d), jobOf(d), d.job_check ? 'Check match' : ''].filter(Boolean).join(', '); };
     var blank = function () { var n = new Date(); return { id: null, status: 'draft', service: '', place_id: '', year: n.getFullYear(), month: n.getMonth() + 1, notes: '', body: '', photos: [], review_text: '', review_stars: null, post: '', sensitive: false, no_social: false, job_ref: '', customer: '', job_check: false, property: 'home', featured: false, reply_text: '', hold_reason: null }; };
     var V = { tab: 'draft', find: '', max: 30 };
-    var TABS = [['new', 'New from Albi'], ['draft', 'Ready'], ['hold', 'To decide'], ['live', 'On the map'], ['reviews', 'Reviews'], ['skip', 'Skipped']].filter(function (t) { return (t[0] !== 'new' || io.backlog) && (t[0] !== 'reviews' || io.reviews); });
+    var TABS = [['new', 'New from Albi'], ['draft', 'Ready'], ['hold', 'To decide'], ['live', 'On the map'], ['reviews', 'Match reviews'], ['skip', 'Skipped']].filter(function (t) { return (t[0] !== 'new' || io.backlog) && (t[0] !== 'reviews' || io.reviews); });
     var tabOf = function (d) { return d.status === 'live' ? 'live' : d.archived ? 'skip' : d.hold_reason ? 'hold' : 'draft'; };
     var albiOf = function (d) { var n = num(d && d.job_ref); return n ? S.albi.filter(function (a) { return a.ref === d.job_ref; })[0] || S.albi.filter(function (a) { return a.num === n; })[0] : null; };
     // Jobs in Albi that nobody has written up or skipped yet, newest first.
@@ -126,7 +128,7 @@
         S.albi = list.map(function (p) { return fromAlbi(p, S.places); }).sort(function (a, b) { return a.made < b.made ? 1 : -1; }); S.back = '';
         if (!S.dirty && !S.cur.id && !S.rev || V.tab === 'hold' && !S.touched) { V.tab = 'new'; if (fresh()[0]) return open(startJob(fresh()[0])); } nav(); if (!$('#sc-pick-q')) from();
       }).catch(function () { S.back = 'Albi did not answer, so new jobs are not listed. Reload the page to try again.'; nav(); });
-      if (io.reviews) io.reviews().then(function (list) { S.reviews = list; nav(); }).catch(function () { S.revBack = 'The reviews did not load. Reload the page to try again.'; nav(); });
+      if (io.reviews) io.reviews().then(function (list) { S.reviews = list; nav(); if (!S.rev) ask(); }).catch(function () { S.revBack = 'The reviews did not load. Reload the page to try again.'; nav(); });
       open(S.drafts.filter(function (x) { return tabOf(x) === V.tab; })[0] || S.drafts[0] || blank());
     }).catch(function (e) { $('#sc-load').textContent = e.message || 'Your job stories could not load. Reload the page to try again.'; $('#sc-load').className = 'sc-note bad'; });
 
@@ -255,13 +257,14 @@
       var d = S.cur, a = albiOf(d), f = $('#sc-from'); f.hidden = !a && !d.id; $('#sc-pull').hidden = true; if (f.hidden) return;
       f.innerHTML = '<p><b>' + esc(a && a.who || whoOf(d)) + '</b>' + (a && (a.street || a.city) ? '<br>' + esc([a.street, a.city].filter(Boolean).join(', ') + ' ' + a.zip) : '') + (a || d.job_ref ? '<br>' + esc(a ? [a.ref, a.type, a.stage].filter(Boolean).join(', ') : jobOf(d)) : '') + '</p>' +
         (d.job_check ? '<p class="warn"><b>Check match.</b> RealWork doesn\'t say whose job this was. This is the closest job in Albi by town, date and kind of work.</p>' : !d.job_ref ? '<p class="hint">Pick the job if you know whose it was.</p>' : '') +
-        '<p class="hint">Only staff see this. The website shows the city and state.</p><div class="sc-acts">' +
+        '<div class="sc-ask" id="sc-ask" hidden></div><p class="hint">Only staff see this. The website shows the city and state.</p><div class="sc-acts">' +
         (d.id && d.job_check ? '<button type="button" class="sc-btn" id="sc-right">This is the right job</button>' : '') + (d.id && io.olderJobs ? '<button type="button" class="sc-btn" id="sc-other">' + (d.job_ref ? 'Pick another job' : 'Pick the job') + '</button>' : '') +
         (a && a.url ? '<a class="sc-btn" target="_blank" rel="noopener" href="' + esc(a.url) + '">Open in Albi</a>' : '') + (d.status === 'live' || !a && !d.archived ? '' : '<button type="button" class="sc-btn" id="sc-skip">' + (d.archived ? 'Bring it back' : 'Skip this job') + '</button>') + '</div><div id="sc-pick"></div>';
       var keep = function (c, t) { run('Saving…', function () { Object.assign(S.cur, c); return io.save(S.cur).then(function (x) { put(x); return t + (x.status === 'live' ? ' Nothing changed on the map.' : ''); }); }); };
       if ($('#sc-right')) $('#sc-right').onclick = function () { keep({ job_check: false }, 'Match confirmed.'); };
       if ($('#sc-other')) $('#sc-other').onclick = function () { pick(keep); };
       if ($('#sc-skip')) $('#sc-skip').onclick = function () { run('Saving…', function () { S.cur.archived = !S.cur.archived; var back = !S.cur.archived; return io.save(S.cur).then(function (x) { put(x); if (!back) { V.tab = 'new'; open(fresh()[0] ? startJob(fresh()[0]) : blank()); } return back ? 'It is back in Ready.' : 'Skipped. You can bring it back from Skipped.'; }); }); };
+      ask();
       if (!a) return;
       if (!d.place_id && a.city && /^5[34]/.test(a.zip)) { $('#sc-town').hidden = false; $('#sc-town-name').value = a.city; $('#sc-town-zip').value = a.zip; }
       if (io.jobPhotos) io.jobPhotos(a.num).then(function (list) {
@@ -269,6 +272,63 @@
         p.innerHTML = 'Photos on this job (' + list.length + '). Press one to add it.<div class="sc-strip">' + list.slice(0, 60).map(function (x, i) { return '<button type="button" data-pull="' + i + '"><img loading="lazy" alt="Job photo ' + (i + 1) + '" src="' + esc(x.url) + '"></button>'; }).join('') + '</div>';
         p.querySelectorAll('[data-pull]').forEach(function (b) { b.onclick = function () { if (S.cur.photos.length >= 6) return note('Six photos is the most for one job.', true); b.disabled = true; addPhotos([list[+b.dataset.pull]]); }; });
       }).catch(function () {});
+    }
+    // ---- Ask this job's customer for a review ----
+    // The window, the wording, the link and the records are jg-reviews.js, the same ones the project page uses.
+    var same = function (x, y) { x = String(x || '').toLowerCase().replace(/\s+/g, ' ').trim(); return !!x && x === String(y || '').toLowerCase().replace(/\s+/g, ' ').trim(); };
+    var tel = function (v) { return String(v || '').replace(/\D/g, '').slice(-10); };
+    // The job itself: the same full name, or the same number and the same customer. Never the number alone.
+    function jobFor(d) { var all = S.albi.concat(S.older || []); return all.filter(function (a) { return same(a.ref, d.job_ref); })[0] || all.filter(function (a) { return a.num && a.num === num(d.job_ref) && same(a.who, d.customer); })[0] || null; }
+    // This job and the same customer's other jobs, so nobody is asked twice.
+    function family(d, a) {
+      var refs = [d.job_ref]; if (!a) return refs;
+      S.albi.concat(S.older || []).forEach(function (x) { if (x.ref && refs.indexOf(x.ref) < 0 && same(x.who, a.who) && (tel(a.phone).length === 10 && tel(x.phone) === tel(a.phone) || same(x.street, a.street))) refs.push(x.ref); });
+      return refs.slice(0, 12);
+    }
+    function askedBefore(d, a) {
+      return Promise.all(family(d, a).map(function (ref) { return io.reviewAsks(ref).then(function (l) { return (l || []).map(function (x) { return Object.assign({ ref: ref }, x); }); }); })).then(function (l) {
+        var seen = {}; return [].concat.apply([], l).filter(function (x) { return !seen[x.id] && (seen[x.id] = 1); }).sort(function (x, y) { return x.sent_at < y.sent_at ? 1 : -1; });
+      });
+    }
+    var shortDay = function (t) { var x = new Date(t); return x.toLocaleDateString('en-US', { timeZone: 'America/Chicago', month: 'short', day: 'numeric', year: x.getFullYear() === new Date().getFullYear() ? undefined : 'numeric' }); };
+    function askedText(x, d) { return 'Asked ' + shortDay(x.sent_at) + ' by ' + (x.sender_name || 'JG') + (same(x.ref, d.job_ref) ? '' : ' on their other job, ' + x.ref) + (x.verified ? '. They left a review.' : x.opened ? '. They opened the link.' : '. Not opened yet.') + (x.resend_count ? ' Sent again ' + shortDay(x.last_sent_at) + '.' : ''); }
+    // A review already on this job. Matched by staff or by the words, not a guess from the name.
+    function reviewOn(d) {
+      var r = d.id && S.reviews.filter(function (x) { return x.draft_id === d.id; })[0];
+      if (r) return 'Already left a ' + (r.source || 'Google') + ' review: ' + r.stars + (r.stars === 1 ? ' star, ' : ' stars, ') + shortDay(r.reviewed_at) + '.';
+      return d.id && (d.review_text || '').trim() ? 'This job already has a customer review on it.' : '';
+    }
+    function ask(said, bad) {
+      var box2 = $('#sc-ask'), d = S.cur; if (!box2 || !io.reviewAsks) return; box2.hidden = false;
+      var line = function (btn, text, no) { box2.innerHTML = (btn ? '<button type="button" class="sc-btn go" id="sc-ask-go"' + (btn[0] === '!' ? ' disabled' : '') + '>⭐ ' + esc(btn.replace('!', '')) + '</button>' : '') + '<p role="status"' + (no ? ' class="bad"' : '') + '>' + esc(text || '') + '</p>'; if ($('#sc-ask-go')) $('#sc-ask-go').onclick = function () { askNow(d); }; };
+      if (!d.job_ref) return line('!Request Review', 'Pick the job first, so this goes to the right customer.');
+      var has = reviewOn(d); if (has) return line('', '⭐ ' + has);
+      if (d.job_check) return line('!Request Review', 'Confirm the match first, so this goes to the right customer.');
+      var named = S.reviews.filter(function (x) { return same(x.reviewer, d.customer); })[0], hint = named ? 'A ' + named.stars + ' star Google review from ' + shortDay(named.reviewed_at) + ' has this customer\'s name. Check it before you ask.' : d.sensitive ? 'This was marked as a sensitive job. Think about whether to ask.' : '';
+      line('Request Review', said || hint, bad); var turn = S.askTurn = (S.askTurn || 0) + 1;
+      askedBefore(d, jobFor(d)).then(function (l) {
+        if (S.cur !== d || S.askTurn !== turn || !l.length || !$('#sc-ask')) return;
+        if (l.some(function (x) { return x.verified; })) return line('', '⭐ ' + askedText(l.filter(function (x) { return x.verified; })[0], d));
+        line('Resend request', said || askedText(l[0], d), bad);
+      }).catch(function () {});
+    }
+    // Works out who the customer is, then opens the window. Nothing goes out until someone presses Send in it.
+    function askNow(d) {
+      var b = $('#sc-ask-go'), tell = $('#sc-ask p'); if (!b || b.disabled) return; b.disabled = true; S.askTurn = (S.askTurn || 0) + 1; tell.className = ''; tell.textContent = 'Looking up the customer…';
+      var done = function () { if (S.cur === d) ask(); };
+      var older = S.older ? Promise.resolve() : io.olderJobs ? io.olderJobs().then(function (l) { S.older = l.map(function (p) { return fromAlbi(p, S.places); }); }, function () {}) : Promise.resolve();
+      older.then(function () { var a = jobFor(d); return Promise.all([askedBefore(d, a), io.reviewProject(d.job_ref), io.reviewSender()]).then(function (r) { return { a: a, prior: r[0], p: r[1], me: r[2] }; }); }).then(function (x) {
+        if (S.cur !== d || S.rev) return; var a = x.a || {}, p = x.p || {}, place = placeOf(d.place_id);
+        ask(); if (x.prior.some(function (y) { return y.verified; })) return;
+        if (x.prior[0]) return io.reviewResend(x.prior[0].id, done);
+        io.reviewCreate({
+          project_id: p.id || null, job_id: d.job_ref, albi_project_id: String(p.albi_project_id || a.id || '') || null, customer_name: a.who || p.customer_name || d.customer || null,
+          phone: a.phone || p.customer_phone || '', email: a.mail || p.customer_email || '',
+          // The job's own office. With none in Albi, the one nearer to the town.
+          location: p.market === 'stevens_point' || p.market === 'appleton' ? p.market : a.office || (place && place.lon < -88.97 ? 'stevens_point' : 'appleton'),
+          sender_name: x.me.name, sender_id: x.me.id, sender_role: x.me.role, sender_photo: x.me.photo
+        }, done);
+      }).catch(function (e) { if (S.cur === d) ask((e && e.message) || 'The customer could not be looked up. Please try again.', true); });
     }
     // Every Albi job, loaded the first time someone looks for an older one.
     function pick(keep) {
