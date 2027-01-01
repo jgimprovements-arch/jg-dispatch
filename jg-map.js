@@ -250,7 +250,7 @@
     // On the home page a press shows one job from that town and the way to the rest.
     function toJobs(id) {
       var full = document.querySelector('[data-jg-map]');
-      if (full && full.jgPick) return { href: '#jg-map', onclick: function (e) { e.preventDefault(); full.jgPick(id); } };
+      if (full) return { href: '#jg-map', onclick: function (e) { if (full.jgPick) { e.preventDefault(); full.jgPick(id); } } };
       var p = id && byId(id);
       return { href: jobsPage + (p ? (jobsPage.indexOf('?') < 0 ? '?' : '&') + 'town=' + encodeURIComponent(p.name) : '') };
     }
