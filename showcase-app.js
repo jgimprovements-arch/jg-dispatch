@@ -124,7 +124,7 @@
       shell(); if (S.drafts.some(function (x) { return tabOf(x) === 'hold'; })) V.tab = 'hold';
       if (io.backlog) io.backlog().then(function (list) {
         S.albi = list.map(function (p) { return fromAlbi(p, S.places); }).sort(function (a, b) { return a.made < b.made ? 1 : -1; }); S.back = '';
-        if (!S.dirty && !S.cur.id && !S.rev || V.tab === 'hold' && !S.touched) { V.tab = 'new'; if (fresh()[0]) return open(startJob(fresh()[0])); } nav(); from();
+        if (!S.dirty && !S.cur.id && !S.rev || V.tab === 'hold' && !S.touched) { V.tab = 'new'; if (fresh()[0]) return open(startJob(fresh()[0])); } nav(); if (!$('#sc-pick-q')) from();
       }).catch(function () { S.back = 'Albi did not answer, so new jobs are not listed. Reload the page to try again.'; nav(); });
       if (io.reviews) io.reviews().then(function (list) { S.reviews = list; nav(); }).catch(function () { S.revBack = 'The reviews did not load. Reload the page to try again.'; nav(); });
       open(S.drafts.filter(function (x) { return tabOf(x) === V.tab; })[0] || S.drafts[0] || blank());
