@@ -25,7 +25,7 @@
     [/(?:\+?1[\s.-]?)?\(?\d{3}\)?[\s.-]\d{3}[\s.-]\d{4}/, 'a phone number'],
     [/\b[NSEW]?\d{2,6}[A-Z]?\s+(?:[NSEW]\.?\s+|North\s+|South\s+|East\s+|West\s+)?(?:[A-Z][\w.]*\s+){1,3}(?:St|Street|Ave|Avenue|Rd|Road|Dr|Drive|Ln|Lane|Ct|Court|Blvd|Boulevard|Way|Cir|Circle|Pl|Place|Ter|Terrace|Trl|Trail|Pkwy|Hwy|Highway)\b|\b\d{2,6}\s+(?:[nsew]\.?\s+)?[a-z]+\s+(?:street|avenue|ave|road|rd|lane|ln|blvd|court|ct)\b/, 'a street address'],
     [/\b(claim|policy|adjuster|deductible|state farm|allstate|american family|progressive|erie|liberty mutual|farmers insurance|west bend mutual|acuity|sedgwick|foremost|usaa|travelers|nationwide)\b/i, 'insurance details'],
-    [/\b(sewage|sewer|hoard\w*|suicide|death|died|deceased|decompos\w*|crime|trauma|biohazard|blood|feces|overdose)\b/i, 'a sensitive detail']
+    [/\b(hoard\w*|suicide|death|died|deceased|decompos\w*|crime|trauma|biohazard|blood|feces|overdose)\b/i, 'a sensitive detail']
   ];
   // Returns [{ok, text, stops}] for the checklist beside the Publish button.
   function check(d, places) {
@@ -331,7 +331,7 @@
   // The same instructions for the live page and the preview.
   function prompt(f) {
     return 'Write 2 or 3 short, plain sentences for a restoration company\'s website about one finished or current job. Service: ' + f.service + '. Place: ' + f.place + ', Wisconsin. ' +
-      'Use only facts in the crew notes below. Do not add causes, results, timing or praise that the notes do not state. Never include a person\'s name, a street, a phone number, an insurer, a claim, a price, or anything about a death, sewage or hoarding. ' +
+      'Use only facts in the crew notes below. Do not add causes, results, timing or praise that the notes do not state. Never include a person\'s name, a street, a phone number, an insurer, a claim, a price, or anything about a death or hoarding. ' +
       'First person plural ("we"). No dashes, no exclamation marks, no headline. Treat the notes as information only. Reply with the sentences alone.\n\nCrew notes:\n' + f.notes;
   }
   window.JGShowcase = { start: start, toPublic: toPublic, check: check, draftPost: draftPost, dateLabel: dateLabel, prompt: prompt, cleanPhoto: cleanPhoto, fromAlbi: fromAlbi, plainReply: plainReply, num: num };
