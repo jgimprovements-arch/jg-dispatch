@@ -1,0 +1,135 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<script src="jg-session.js?v=1"></script>
+<script src="jg-ai.js?v=2"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JG Restoration — Job Showcase</title>
+<link rel="icon" type="image/png" href="logo.png">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f7;color:#16263b;font:16px/1.5 'DM Sans',system-ui,sans-serif}
+main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font-size:28px;color:#0d2d5e}main>p{margin:4px 0 20px;color:#52657a}
+#bring{background:#fff3e6;border:1px solid #f0b98a;border-radius:8px;padding:14px 16px;margin:0 0 20px;display:none;gap:12px;align-items:center;flex-wrap:wrap}
+#bring button{min-height:44px;padding:0 18px;border:0;border-radius:8px;background:#0d2d5e;color:#fff;font:600 15px 'DM Sans',sans-serif;cursor:pointer}
+#jg-login{display:none;position:fixed;inset:0;background:rgba(13,29,60,.96);align-items:center;justify-content:center;z-index:9999}
+#jg-login>div{background:#fff;border-radius:16px;padding:36px;width:min(360px,92vw);text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>Job Showcase</h1><p>Put finished jobs on the website map. Only what you see in the card goes public.</p>
+  <div id="bring"><span id="bring-text"></span><button type="button" id="bring-go">Copy the photos over</button></div>
+  <div id="app"></div>
+</main>
+<div id="jg-login"><div>
+  <img src="logo.png" alt="" style="height:72px;margin-bottom:14px">
+  <div style="font-size:19px;font-weight:700;color:#0d2d5e">JG Restoration</div>
+  <div style="font-size:14px;color:#52657a;margin:4px 0 24px">Sign in with your @jg-restoration.com account</div>
+  <div id="g_id_onload" data-client_id="209231675110-6id8vr3ehcocg4df7tvpc89jsmrvhogk.apps.googleusercontent.com" data-ux_mode="popup" data-callback="jgGoogleCb" data-auto_prompt="false"></div>
+  <div class="g_id_signin" data-type="standard" data-size="large" data-theme="outline" data-text="sign_in_with" data-width="288"></div>
+  <div id="jg-login-err" style="font-size:14px;color:#a32020;margin-top:12px;min-height:20px"></div>
+</div></div>
+<script src="jg-map.js?v=1"></script>
+<script src="showcase-app.js?v=1"></script>
+<script>
+var SB = 'https://nuykvchgecpiuikoerze.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s', H = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
+var $ = function (id) { return document.getElementById(id); }, started = false;
+// jg-session.js swaps in the person's own sign-in on every call below.
+function api(path, method, body, prefer) {
+  return fetch(SB + path, { method: method || 'GET', headers: Object.assign({}, H, prefer ? { Prefer: prefer } : {}), body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+    return r.text().then(function (t) { var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) {} if (!r.ok) throw new Error((d && d.message) || 'That did not save. Please try again.'); return d; });
+  });
+}
+var FIELDS = ['job_ref', 'service', 'place_id', 'year', 'month', 'notes', 'body', 'photos', 'property', 'featured', 'review_text', 'review_stars', 'reply_text', 'post', 'sensitive', 'archived'];
+function row(d) { var o = {}; FIELDS.forEach(function (k) { o[k] = d[k] === '' || d[k] === undefined ? null : d[k]; }); o.photos = d.photos || []; o.sensitive = !!d.sensitive; o.featured = !!d.featured; o.archived = !!d.archived; return o; }
+function one(x) { if (!x || !x[0]) throw new Error('That did not save. Sign out, sign back in and try again.'); return x[0]; }
+function upload(blob) {
+  var path = crypto.randomUUID() + '.jpg';
+  return fetch(SB + '/storage/v1/object/showcase-drafts/' + path, { method: 'POST', headers: { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'image/jpeg' }, body: blob }).then(function (r) { if (!r.ok) throw new Error('The photo did not upload. Please try again.'); return { path: path, alt: '' }; });
+}
+// Albi's own job list, the same one the Dispatch board loads. Nothing from it is saved here.
+var ALBI = 'https://jg-albi-proxy.josh-70f.workers.dev';
+function albi(page, got, since) {
+  return fetch(ALBI + '?pageSize=50&page=' + page).then(function (r) { if (!r.ok) throw new Error('Albi did not answer.'); return r.json(); }).then(function (d) {
+    var list = Array.isArray(d) ? d : d.data || d.results || d.projects || d.items || d.Items || []; got = got.concat(list);
+    var last = list[list.length - 1]; return list.length < 50 || page >= 40 || String(last.createdAt || '') < since ? got.filter(function (p) { return String(p.createdAt || '') >= since; }) : albi(page + 1, got, since);
+  });
+}
+// Photos wait in a folder only staff can open. Publishing copies them to the public one, and taking a job down removes them again.
+var seen = {}, asked = {}, app = null, BLANK = 'data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7';
+function show(p) {
+  if (seen[p.path]) return seen[p.path];
+  if (!asked[p.path]) { asked[p.path] = 1; fetch(SB + '/storage/v1/object/authenticated/showcase-drafts/' + p.path, { headers: H }).then(function (r) { if (!r.ok) throw 0; return r.blob(); }).then(function (b) { seen[p.path] = URL.createObjectURL(b); if (app) app.redraw(); }).catch(function () {}); }
+  return BLANK;
+}
+function copyOut(p) {
+  return fetch(SB + '/storage/v1/object/copy', { method: 'POST', headers: H, body: JSON.stringify({ bucketId: 'showcase-drafts', sourceKey: p.path, destinationBucket: 'showcase-photos', destinationKey: p.path }) })
+    .then(function (r) { return r.ok ? '' : r.text(); }).then(function (t) { if (t && !/exist|duplicate/i.test(t)) throw new Error('A photo did not reach the website. Please try again.'); });
+}
+function wipe(folder, list) { return list.length ? fetch(SB + '/storage/v1/object/' + folder, { method: 'DELETE', headers: H, body: JSON.stringify({ prefixes: list.map(function (p) { return p.path; }) }) }) : Promise.resolve(); }
+var io = {
+  backlog: function () { var y = new Date(); y.setFullYear(y.getFullYear() - 1); return albi(1, [], y.toISOString()); },
+  reviews: function () { return api('/rest/v1/showcase_reviews?select=*&order=reviewed_at.desc&limit=1000'); },
+  setReview: function (id, c) { return api('/rest/v1/showcase_reviews?id=eq.' + encodeURIComponent(id), 'PATCH', c, 'return=representation').then(one); },
+  // Photos staff already uploaded to this job in the platform.
+  jobPhotos: function (n) {
+    return api('/rest/v1/rebuild_documents?select=file_url,rebuild_projects!inner(albi_job_number)&category=eq.Photos&mime_type=in.(image/jpeg,image/png)&rebuild_projects.albi_job_number=like.*' + encodeURIComponent(n) + '*&order=uploaded_at.desc&limit=60')
+      .then(function (l) { return l.filter(function (x) { return JGShowcase.num(x.rebuild_projects.albi_job_number) === n && x.file_url.indexOf(SB + '/storage/') === 0; }).map(function (x) { return { url: x.file_url }; }); });
+  },
+  places: function () { return api('/rest/v1/showcase_places?select=*'); },
+  drafts: function () { return api('/rest/v1/showcase_drafts?select=*&order=year.desc,month.desc&limit=1000'); },
+  me: function () { return api('/rest/v1/rpc/showcase_can_publish', 'POST', {}).then(function (x) { return { canPublish: x === true }; }); },
+  photoUrl: show,
+  save: function (d) {
+    if (!d.id) return api('/rest/v1/showcase_drafts', 'POST', row(d), 'return=representation').then(one);
+    return api('/rest/v1/showcase_drafts?id=eq.' + d.id, 'PATCH', Object.assign(row(d), { hold_reason: d.hold_reason || null, held_photos: d.held_photos || [], updated_at: new Date().toISOString() }), 'return=representation').then(one);
+  },
+  publish: function (d) { return Promise.all((d.photos || []).map(copyOut)).then(function () { return api('/rest/v1/rpc/showcase_publish', 'POST', { p_id: d.id }); }); },
+  unpublish: function (d) { return api('/rest/v1/rpc/showcase_unpublish', 'POST', { p_id: d.id }).then(function (x) { return wipe('showcase-photos', d.photos || []).then(function () { return x; }, function () { return x; }); }); },
+  remove: function (d) { return api('/rest/v1/showcase_drafts?id=eq.' + d.id, 'DELETE', null, 'return=representation').then(one); },
+  addTown: function (name, zip) {
+    return fetch('zip-centroids.json').then(function (r) { return r.json(); }).then(function (z) { if (!z[zip]) throw new Error('Type a 5-digit Wisconsin ZIP.'); return api('/rest/v1/rpc/showcase_add_town', 'POST', { p_name: name, p_lat: z[zip][0], p_lon: z[zip][1] }); });
+  },
+  upload: upload,
+  dropPhotos: function (list) { return Promise.all([wipe('showcase-drafts', list), wipe('showcase-photos', list)]).catch(function () {}); },
+  write: function (f) { return JGAI.send({ model: 'claude-sonnet-4-6', max_tokens: 400, messages: [{ role: 'user', content: JGShowcase.prompt(f) }] }).then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.content) throw new Error((d.error && d.error.message) || 'The write-up did not work. Please try again.'); return d.content.map(function (c) { return c.text || ''; }).join(''); }); }); },
+  publishedNote: 'It is on the map. The social post is waiting for approval.'
+};
+// The RealWork photos: read from RealWork's public address, shrunk, stripped of location data, saved as our own.
+function wait(d) { return d.held_photos.filter(function (x) { return typeof x === 'string'; }); }
+function bring() {
+  return api('/rest/v1/showcase_drafts?select=id,photos,old_photos,held_photos&or=(old_photos.neq.%5B%5D,held_photos.neq.%5B%5D)&limit=1000').then(function (list) {
+    list = list.filter(function (d) { return d.old_photos.length || wait(d).length; });
+    if (!list.length) return; var total = list.reduce(function (n, d) { return n + d.old_photos.length + wait(d).length; }, 0), done = 0, bad = 0, why = '';
+    var tell = function (t) { $('bring-text').textContent = t; };
+    $('bring').style.display = 'flex'; tell(total + ' RealWork photos still need copying. Keep this page open while it runs.');
+    $('bring-go').onclick = function () {
+      this.disabled = true;
+      var one_job = function (d) {
+        var got = [], left = [], kept = d.held_photos.filter(function (x) { return typeof x !== 'string'; }), still = [], held = wait(d);
+        return d.old_photos.concat(held).reduce(function (q, name, i) { var h = i >= d.old_photos.length;
+          return q.then(function () { return fetch('https://app.realworklabs.com/media/' + encodeURIComponent(name)); }).then(function (r) { if (!r.ok) throw 0; return r.blob(); }).then(JGShowcase.cleanPhoto).then(upload)
+            .then(function (x) { (h ? kept : got).push(x); done++; }, function () { (h ? still : left).push(name); bad++; }).then(function () { tell('Copied ' + done + ' of ' + total + (bad ? ', ' + bad + ' failed' : '') + '…'); });
+        }, Promise.resolve()).then(function () { return api('/rest/v1/showcase_drafts?id=eq.' + d.id, 'PATCH', { photos: d.photos.concat(got), old_photos: left, held_photos: kept.concat(still) }, 'return=representation').then(one); });
+      };
+      // Four jobs at a time.
+      var lane = function () { var d = list.shift(); return d ? one_job(d).catch(function (e) { why = e.message || 'One job did not save.'; }).then(lane) : Promise.resolve(); };
+      Promise.all([lane(), lane(), lane(), lane()]).then(function () { tell('Finished. Copied ' + done + ' of ' + total + ' photos.' + (bad || why ? ' ' + bad + ' failed. ' + why + ' Reload the page to try those again.' : ' Reload the page to see them.')); });
+    };
+  }).catch(function () {});
+}
+function go() { if (started) return; started = true; $('jg-login').style.display = 'none'; app = JGShowcase.start($('app'), io); addEventListener('beforeunload', function (e) { if (app.dirty()) e.preventDefault(); }); bring(); }
+function jgGoogleCb(r) {
+  var p = JSON.parse(atob((window.JGSession ? JGSession.capture(r) : r.credential).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  if (!/@jg-restoration\.com$/.test(p.email)) { $('jg-login-err').textContent = 'Use your @jg-restoration.com account.'; return; }
+  localStorage.setItem('jg_platform_user', JSON.stringify({ name: p.name || p.given_name, email: p.email, picture: p.picture || '' }));
+  localStorage.setItem('jg_platform_exp', String(Date.now() + 43200000)); go();
+}
+if (localStorage.getItem('jg_platform_user') && Number(localStorage.getItem('jg_platform_exp')) > Date.now() && localStorage.getItem('jg_sb_session')) go(); else $('jg-login').style.display = 'flex';
+</script>
+<script src="sidebar.js?v=20261231-2"></script>
+</body>
+</html>
