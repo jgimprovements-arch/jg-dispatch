@@ -1,0 +1,76 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<script src="jg-session.js?v=1"></script>
+<script src="jg-ai.js?v=2"></script>
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>JG Restoration — Reviews</title>
+<link rel="icon" type="image/png" href="logo.png">
+<link href="https://fonts.googleapis.com/css2?family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script src="https://accounts.google.com/gsi/client" async defer></script>
+<style>
+*{box-sizing:border-box}body{margin:0;background:#f1f4f7;color:#16263b;font:16px/1.5 'DM Sans',system-ui,sans-serif}
+main{max-width:1400px;margin:0 auto;padding:24px 20px 64px 68px}h1{margin:0;font-size:28px;color:#0d2d5e}main>p{margin:4px 0 20px;color:#52657a}
+#jg-login{display:none;position:fixed;inset:0;background:rgba(13,29,60,.96);align-items:center;justify-content:center;z-index:9999}
+#jg-login>div{background:#fff;border-radius:16px;padding:36px;width:min(360px,92vw);text-align:center}
+</style>
+</head>
+<body>
+<main>
+  <h1>Reviews</h1><p>Every Google review and Facebook recommendation, with a reply you can edit. Nothing goes out until someone presses Post.</p>
+  <div id="app"></div>
+</main>
+<div id="jg-login"><div>
+  <img src="logo.png" alt="" style="height:72px;margin-bottom:14px">
+  <div style="font-size:19px;font-weight:700;color:#0d2d5e">JG Restoration</div>
+  <div style="font-size:14px;color:#52657a;margin:4px 0 24px">Sign in with your @jg-restoration.com account</div>
+  <div id="g_id_onload" data-client_id="209231675110-6id8vr3ehcocg4df7tvpc89jsmrvhogk.apps.googleusercontent.com" data-ux_mode="popup" data-callback="jgGoogleCb" data-auto_prompt="false"></div>
+  <div class="g_id_signin" data-type="standard" data-size="large" data-theme="outline" data-text="sign_in_with" data-width="288"></div>
+  <div id="jg-login-err" style="font-size:14px;color:#a32020;margin-top:12px;min-height:20px"></div>
+</div></div>
+<script src="reviews-app.js?v=1"></script>
+<script>
+var SB = 'https://nuykvchgecpiuikoerze.supabase.co', KEY = 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im51eWt2Y2hnZWNwaXVpa29lcnplIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NzYyNjM3ODYsImV4cCI6MjA5MTgzOTc4Nn0.39hZ8DdjT_0iFJXPeAL2FXUSLw8FZBirDVzxZTO1W9s', H = { apikey: KEY, Authorization: 'Bearer ' + KEY, 'Content-Type': 'application/json' };
+var $ = function (id) { return document.getElementById(id); }, started = false, SAMPLE = /[?&]sample\b/.test(location.search);
+// jg-session.js swaps in the person's own sign-in on every call below.
+function api(path, method, body) {
+  return fetch(SB + '/rest/v1/' + path, { method: method || 'GET', headers: H, body: body ? JSON.stringify(body) : undefined }).then(function (r) {
+    return r.text().then(function (t) { var d = null; try { d = t ? JSON.parse(t) : null; } catch (e) {} if (!r.ok) throw new Error((d && d.message) || 'That did not work. Please try again.'); return d; });
+  });
+}
+function rpc(name, body) { return api('rpc/' + name, 'POST', body || {}); }
+var io = {
+  reviews: function () { return api('company_reviews?select=id,source,branch,reviewer,stars,recommends,body,link,reviewed_at,reply,reply_at,reply_state,old,edited_at,done,done_at,first_seen_at,gone_at&order=reviewed_at.desc.nullslast&limit=1000'); },
+  replies: function () { return api('review_replies?select=review_id,status,error,started_at&order=started_at.desc&limit=1000'); },
+  desk: function () { return api('review_desk?select=loaded,places,google_ok_at,facebook_ok_at').then(function (x) { if (!x[0]) throw new Error('Your sign-in isn\'t on the staff list.'); return x[0]; }); },
+  notes: function () { return api('review_notes?select=id,title,body&kind=eq.trouble&cleared_at=is.null&order=opened_at.desc'); },
+  me: function () { return rpc('jg_me').then(function (m) { m = (Array.isArray(m) ? m[0] : m) || {}; var r = m.roles || [], u = {}; try { u = JSON.parse(localStorage.getItem('jg_platform_user')) || {}; } catch (e) {} return { canPost: !!m.active && ['Admin', 'Office', 'Sales', 'Project Manager'].some(function (x) { return r.indexOf(x) >= 0; }), admin: !!m.active && r.indexOf('Admin') >= 0, owner: /^josh(\.greil)?@/i.test(u.email || '') }; }); },
+  words: function (t, low) { return rpc('review_words', { p_text: t, p_low: low }); },
+  post: function (id, t, sure) { return rpc('review_post', { p_id: id, p_text: t, p_sure: sure }); },
+  mark: function (id, how) { return rpc('review_mark', { p_id: id, p_how: how }); },
+  check: function () { return rpc('review_check_now'); },
+  write: function (p) { return JGAI.send({ model: 'claude-sonnet-4-6', max_tokens: 500, messages: [{ role: 'user', content: p }] }).then(function (r) { return r.json().then(function (d) { if (!r.ok || !d.content) throw new Error((d.error && d.error.message) || 'The reply could not be written. Please try again.'); return d.content.map(function (c) { return c.text || ''; }).join(''); }); }); }
+};
+// reviews.html?sample shows the page with made-up reviews: no sign-in, nothing loaded, nothing sent.
+function sample() {
+  var ago = function (d) { return new Date(Date.now() - d * 864e5).toISOString(); }, places = [['appleton', 'Google', 'Appleton', '(920) 428-4200'], ['stevens-point', 'Google', 'Stevens Point', '(715) 600-3883'], ['keshena', 'Google', 'Keshena', '(715) 600-3883'], ['fb-main', 'Facebook', 'JG Restoration page', '(920) 428-4200'], ['fb-stevens-point', 'Facebook', 'JG Restoration Stevens Point page', '(715) 600-3883']].map(function (p) { return { id: p[0], source: p[1], name: p[2], phone: p[3] }; });
+  var rows = [['s1', 'Google', 'appleton', 'Sample Customer A', 2, 'The crew was polite, but nobody told me the drying would take a week. I had to call twice to find out.', 1], ['s2', 'Google', 'stevens-point', 'Sample Customer B', 5, 'They came the same night our basement flooded and explained every step.', 2], ['s3', 'Google', 'keshena', 'Sample Customer C', 5, '', 9], ['s4', 'Facebook', 'fb-main', null, null, 'Great people to work with.', null], ['s5', 'Google', 'appleton', 'Sample Customer D', 4, 'Good work and a clean job site.', 30, 'Thank you for the kind words about the job site. Josh Greil, Owner']];
+  var all = rows.map(function (x) { return { id: x[0], source: x[1], branch: x[2], reviewer: x[3], stars: x[4], recommends: x[1] === 'Facebook' ? true : null, body: x[5], link: 'https://www.google.com/maps', reviewed_at: x[6] ? ago(x[6]) : null, old: !x[6], first_seen_at: ago(0), reply: x[7] || null, reply_at: x[7] ? ago(29) : null }; });
+  var ok = function (v) { return function () { return Promise.resolve(v); }; }, no = function () { return Promise.reject(new Error('This is the sample page, so nothing is sent.')); };
+  return { reviews: ok(all), replies: ok([]), desk: ok({ places: places, google_ok_at: ago(0), facebook_ok_at: ago(0) }), notes: ok([]), me: ok({ canPost: true, admin: true, owner: true }), words: ok([]), post: no, mark: no, check: no,
+    write: function (p) { return Promise.resolve(/drying/.test(p) ? 'Thank you for telling us this. You shouldn\'t have had to call twice to learn how long the drying would take. Keeping you informed was our job. Please call (920) 428-4200 and ask for me, because I\'d like to hear the rest.\n\nJosh Greil, Owner' : 'Thank you for taking the time to write this. I\'m glad the steps were clear when you needed us that night.\n\nJosh Greil, Owner'); } };
+}
+function go() { if (started) return; started = true; $('jg-login').style.display = 'none'; var desk = JGReviewDesk.start($('app'), SAMPLE ? sample() : io); addEventListener('beforeunload', function (e) { if (desk.dirty()) e.preventDefault(); }); }
+function jgGoogleCb(r) {
+  var p = JSON.parse(atob((window.JGSession ? JGSession.capture(r) : r.credential).split('.')[1].replace(/-/g, '+').replace(/_/g, '/')));
+  if (!/@jg-restoration\.com$/.test(p.email)) { $('jg-login-err').textContent = 'Use your @jg-restoration.com account.'; return; }
+  localStorage.setItem('jg_platform_user', JSON.stringify({ name: p.name || p.given_name, email: p.email, picture: p.picture || '' }));
+  localStorage.setItem('jg_platform_exp', String(Date.now() + 43200000)); go();
+}
+if (SAMPLE) { document.querySelector('main > p').textContent = 'Sample page with made-up reviews. Nothing here is real and nothing can be sent.'; go(); }
+else if (localStorage.getItem('jg_platform_user') && Number(localStorage.getItem('jg_platform_exp')) > Date.now() && localStorage.getItem('jg_sb_session')) go(); else $('jg-login').style.display = 'flex';
+</script>
+<script src="sidebar.js?v=20270101-1"></script>
+</body>
+</html>
