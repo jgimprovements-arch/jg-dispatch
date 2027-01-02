@@ -5029,6 +5029,7 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
   h += '<div>';
   h += '<div class="card-title" style="color:var(--orange);">🔮 Upcoming Pay — Closed Jobs from Albi</div>';
   h += '<div style="font-size:10px;color:var(--muted);margin-top:2px;font-weight:500;">Only showing: <strong style="color:var(--navy);">closed</strong> + <strong style="color:var(--navy);">actual revenue posted</strong> + <strong style="color:var(--navy);">sales rep assigned</strong></div>';
+  if (_albiJobsPartial && _commPreviewData) h += '<div style="font-size:11px;color:#c62828;margin-top:4px;font-weight:700;">Some jobs couldn\'t be loaded from Albi, so this list may be missing some. Press Refresh.</div>';
   h += '</div>';
   h += '<div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">';
   // Preset lookback dropdown — adds a "Custom range" option that reveals
@@ -5336,7 +5337,7 @@ async function _readClosingDates(jobs) {
       } catch(e) {}
     }));
   }
-  if (got) { try { localStorage.setItem(_ALBI_CACHE_KEY, JSON.stringify({ ts: Date.now(), jobs: jobs })); } catch(e) {} }
+  if (got && !_albiJobsPartial) { try { localStorage.setItem(_ALBI_CACHE_KEY, JSON.stringify({ ts: Date.now(), jobs: jobs })); } catch(e) {} }
 }
 
 async function _loadCommPreview(forceRefresh) {
@@ -11861,8 +11862,10 @@ var _albiJobs = null;
 // Standalone Albi load — safe to call from anywhere, caches globally.
 // Stores {id, name, market} for job pickers + {salesPerson, actualRevenue, closedBoolean, updatedAt, status, projectType}
 // for the commission preview feature. Existing consumers only use id/name/market so they're unaffected.
-try { localStorage.removeItem('jg_albi_jobs_v1'); } catch(e) {}  // held the wrong closed dates
-var _ALBI_CACHE_KEY = 'jg_albi_jobs_v2';
+// v1 held the wrong closed dates; v2 could hold a half-loaded list.
+try { localStorage.removeItem('jg_albi_jobs_v1'); localStorage.removeItem('jg_albi_jobs_v2'); } catch(e) {}
+var _ALBI_CACHE_KEY = 'jg_albi_jobs_v3';
+var _albiJobsPartial = false;   // true when a page of jobs couldn't be loaded, even after retries
 var _ALBI_CACHE_TTL = 12 * 60 * 60 * 1000;   // 12h — jobs don't churn fast; "↻ Refresh" forces a reload
 
 function _albiNormalize(p) {
@@ -11883,6 +11886,12 @@ function _albiNormalize(p) {
   };
 }
 function _albiFetchPage(page) {
+  return _albiFetchPageOnce(page).then(function(d) {
+    if (d != null) return d;
+    return new Promise(function(ok){ setTimeout(ok, 800); }).then(function(){ return _albiFetchPageOnce(page); });
+  });
+}
+function _albiFetchPageOnce(page) {
   return fetch('https://jg-albi-proxy.josh-70f.workers.dev?pageSize=50&page=' + page)
     .then(function(r){ return r.ok ? r.json() : null; })
     .then(function(d){ if (d==null) return null; return Array.isArray(d) ? d : (d.data||d.results||d.projects||d.items||[]); })
@@ -11909,6 +11918,7 @@ async function ensureAlbiJobsLoaded() {
   //    cache, and we're order-proof without a slow sequential crawl.
   try {
     var byId = {};
+    _albiJobsPartial = false;
     var BATCH = 10, PAGE_SIZE = 50, page = 1, MAX_PAGES = 200, done = false;
     var dd0 = document.getElementById('entry-job-dropdown');
     while (!done && page <= MAX_PAGES) {
@@ -11918,16 +11928,18 @@ async function ensureAlbiJobsLoaded() {
       var pages = await Promise.all(reqs);
       for (var j = 0; j < pages.length; j++) {
         var items = pages[j];
-        if (items == null) { done = true; break; }      // fetch error → stop
+        if (items == null) { _albiJobsPartial = true; continue; }   // skip it, keep the rest, don't save the list
         if (!items.length) { done = true; break; }        // past the end
         items.forEach(function(p){ var n = _albiNormalize(p); if (n && !byId[n.id]) byId[n.id] = n; });
         if (items.length < PAGE_SIZE) { done = true; break; }  // last page
       }
+      if (pages.every(function(p){ return p == null; })) done = true;   // Albi can't be reached
       page += BATCH;
     }
     _albiJobs = Object.keys(byId).map(function(k){ return byId[k]; }).sort(function(a,b){ return a.name.localeCompare(b.name); });
-    try { localStorage.setItem(_ALBI_CACHE_KEY, JSON.stringify({ ts: Date.now(), jobs: _albiJobs })); } catch(e) {}
+    if (!_albiJobsPartial) { try { localStorage.setItem(_ALBI_CACHE_KEY, JSON.stringify({ ts: Date.now(), jobs: _albiJobs })); } catch(e) {} }
   } catch(err) {
+    _albiJobsPartial = true;
     _albiJobs = [];
   }
   return _albiJobs;
