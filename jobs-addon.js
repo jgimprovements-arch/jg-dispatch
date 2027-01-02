@@ -94,14 +94,15 @@ window.JGJobs = (function () {
     });
   }
   var ST = { wisconsin: 'WI', illinois: 'IL', michigan: 'MI', minnesota: 'MN', iowa: 'IA' };
+  var AS_FIRM = /\b(llc|l\.l\.c|inc|corp|co|ltd|company|companies|apartments?|properties|property|management|mgmt|realty|church|school|schools|district|hotel|motel|inn|suites|condos?|condominiums?|association|hoa|bank|restaurant|bar|grill|county|city of|village of|town of|insurance|ins|mutual|plumbing|heating|electric|agency|services?|construction|contractors?|restoration|roofing|flooring|floors|carpet|cleaning|drywall|painting|builders|enterprises|group|associates|systems|solutions|sewer|drain|rooter|fire department|fire dept|clinic|center|centre|university|college|ymca|library|museum|club|lodge|supply|homes|rentals?|storage|exteriors|interiors|cabinets?|glass|masonry|concrete|excavating|landscaping|dental|hospital|farms?|foundation|furniture|store|shop|salon|care|living|village|estates?|partners|holdings|investments|trust|state farm|allstate)\b/i; // the same words as is_firm in the database: a contact named like a company is kept as a company, as in the first load
   function fromExport(rows) { // Albi's column names to ours
     var h = -1; for (var i = 0; i < Math.min(rows.length, 10); i++) if (rows[i].indexOf('Name') > -1 && rows[i].indexOf('Email') > -1) { h = i; break; }
     if (h < 0) throw new Error('That file doesn\'t have Albi\'s columns. Use Export to Excel on the Contacts or the Organizations list.');
     var H = rows[h], company = H.indexOf('Mobile Number') < 0, g = function (r, n) { var k = H.indexOf(n); return k < 0 || r[k] == null ? '' : String(r[k]).trim(); };
-    return rows.slice(h + 1).filter(function (r) { return g(r, 'Name').length > 1; }).map(function (r) {
+    return rows.slice(h + 1).filter(function (r) { return g(r, 'Name').length > 1 && !/^(true|yes|1)$/i.test(g(r, 'Sandbox')); }).map(function (r) {
       var made = g(r, 'Created At'), d = /^\d+(\.\d+)?$/.test(made) ? new Date(Math.round((+made - 25569) * 864e5)) : made ? new Date(made.replace(/(\d{1,2}\/\d{1,2}\/\d{4})(,?\s*)/, '$1 ') + (/[zZ]$|GMT/.test(made) ? '' : ' UTC')) : null, s = g(r, 'State');
-      var o = { kind: company ? 'company' : 'person', name: g(r, 'Name'), types: g(r, 'Type').split(/\s*[,\n]\s*/).filter(Boolean), phone: g(r, company ? 'Phone Number' : 'Mobile Number'), email: g(r, 'Email'), address: [g(r, 'Address 1') || g(r, 'Address'), g(r, 'Address 2')].filter(Boolean).join(', '), city: g(r, 'City'), state: ST[s.toLowerCase()] || s, zip: g(r, 'Zip Code'), referral_source: g(r, 'Referral Source'), salesperson: g(r, 'Salesperson'), made_at: d && !isNaN(d) ? d.toISOString() : null };
-      if (!company) { o.job_title = g(r, 'Job Title'); o.company = g(r, 'Organization'); } return o;
+      var o = { kind: company || AS_FIRM.test(g(r, 'Name')) ? 'company' : 'person', name: g(r, 'Name'), types: g(r, 'Type').split(/\s*[,\n]\s*/).filter(Boolean), phone: g(r, company ? 'Phone Number' : 'Mobile Number'), email: g(r, 'Email'), address: [g(r, 'Address 1') || g(r, 'Address'), g(r, 'Address 2')].filter(Boolean).join(', '), city: g(r, 'City'), state: ST[s.toLowerCase()] || s, zip: g(r, 'Zip Code'), referral_source: g(r, 'Referral Source'), salesperson: g(r, 'Salesperson'), made_at: d && !isNaN(d) ? d.toISOString() : null };
+      if (!company) { o.job_title = g(r, 'Job Title'); o.company = g(r, 'Organization'); } if (/^\d+$/.test(g(r, 'Id'))) o[company ? 'albi_org_id' : 'albi_contact_id'] = g(r, 'Id'); return o;
     });
   }
 
