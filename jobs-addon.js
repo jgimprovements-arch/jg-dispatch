@@ -22,8 +22,7 @@ window.JGJobs = (function () {
     ['Customer information', [['customer_name', 'Customer name', 'w2', 1], ['phone', 'Phone number', '', 0, 'tel'], ['email', 'Email', '', 0, 'email'], ['address', 'Address', '', 1], ['city', 'City', ''], ['state', 'State', ''], ['zip', 'ZIP code', '']]],
     ['Basic information', [['type_code', 'Project type', '', 1, TYPES], ['property_type', 'Property type', '', 0, PROPERTY], ['location', 'Location', '', 1, PLACES], ['year_built', 'Year built', ''], ['date_of_loss', 'Date of loss', '', 0, 'date'], ['cause', 'Cause of loss', ''], ['details', 'Internal details', 'w2', 0, 'area']]],
     ['Insurance information', [['insurer', 'Insurance company', ''], ['claim_number', 'Claim number', ''], ['policy_number', 'Policy number', ''], ['deductible', 'Deductible', '', 0, 'money'], ['adjuster_name', 'Adjuster', ''], ['adjuster_phone', 'Adjuster phone', '', 0, 'tel'], ['adjuster_email', 'Adjuster email', 'w2', 0, 'email']]],
-    ['Referrer information', [['referral_source', 'Referral source', '', 0, SOURCES], ['salesperson', 'Salesperson', '']]],
-    ['Assigned staff', [['project_manager', 'Project manager', '']]]
+    ['Referrer information', [['referral_source', 'Referral source', '', 0, SOURCES]]]
   ];
   var esc = function (v) { return String(v == null ? '' : v).replace(/[&<>"']/g, function (c) { return '&#' + c.charCodeAt(0) + ';'; }); };
   var day = function (t) { return t ? new Date(t).toLocaleDateString('en-CA', { timeZone: CT }) : ''; };
@@ -70,6 +69,42 @@ window.JGJobs = (function () {
     return c;
   }
 
+  // ---- Albi's Excel or CSV export, read in the browser. An .xlsx is a zip of small XML files. ----
+  function unzip(buf) {
+    var v = new DataView(buf), b = new Uint8Array(buf), e = b.length - 22, out = {}, td = new TextDecoder(); while (e >= 0 && v.getUint32(e, true) !== 0x06054b50) e--; if (e < 0) return Promise.reject(new Error('That file isn\'t an Excel file from Albi.'));
+    var n = v.getUint16(e + 10, true), p = v.getUint32(e + 16, true), jobs = [];
+    for (var i = 0; i < n; i++) { (function () { var how = v.getUint16(p + 10, true), size = v.getUint32(p + 20, true), nl = v.getUint16(p + 28, true), at = v.getUint32(p + 42, true), name = td.decode(b.subarray(p + 46, p + 46 + nl)); p += 46 + nl + v.getUint16(p + 30, true) + v.getUint16(p + 32, true);
+      if (!/sharedStrings\.xml$|worksheets\/sheet1\.xml$/.test(name)) return; var from = at + 30 + v.getUint16(at + 26, true) + v.getUint16(at + 28, true), raw = b.subarray(from, from + size);
+      jobs.push((how === 0 ? Promise.resolve(td.decode(raw)) : new Response(new Blob([raw]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).text()).then(function (t) { out[/shared/.test(name) ? 'words' : 'sheet'] = t; })); })(); }
+    return Promise.all(jobs).then(function () { return out; });
+  }
+  var plain = function (x) { return x.replace(/<[^>]+>/g, '').replace(/&#x([0-9a-f]+);/gi, function (_, h) { return String.fromCodePoint(parseInt(h, 16)); }).replace(/&#(\d+);/g, function (_, d) { return String.fromCodePoint(+d); }).replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&apos;/g, '\'').replace(/&amp;/g, '&'); };
+  function readSheet(file) { // gives rows of text
+    return file.arrayBuffer().then(function (buf) {
+      var head = new Uint8Array(buf, 0, Math.min(2, buf.byteLength));
+      if (head[0] !== 0x50 || head[1] !== 0x4b) { // csv
+        var t = new TextDecoder().decode(buf).replace(/^\ufeff/, ''), rows = [[]], c = '', q = false; if (/[\0]/.test(t.slice(0, 500))) throw new Error('That file isn\'t an Excel or CSV file from Albi.');
+        for (var i = 0; i < t.length; i++) { var x = t[i]; if (q) { if (x === '"') { if (t[i + 1] === '"') { c += x; i++; } else q = false; } else c += x; } else if (x === '"') q = true; else if (x === ',') { rows[rows.length - 1].push(c); c = ''; } else if (x === '\n') { rows[rows.length - 1].push(c.replace(/\r$/, '')); c = ''; rows.push([]); } else c += x; }
+        rows[rows.length - 1].push(c); return rows;
+      }
+      return unzip(buf).then(function (z) {
+        if (!z.sheet) throw new Error('That Excel file has no list in it.'); var words = (z.words || '').match(/<si\b[\s\S]*?<\/si>|<si\s*\/>/g) || []; words = words.map(plain);
+        return (z.sheet.match(/<row\b[^>]*>[\s\S]*?<\/row>/g) || []).map(function (r) { var o = [], k = 0; (r.match(/<c\b[^>]*?(?:\/>|>[\s\S]*?<\/c>)/g) || []).forEach(function (c) { var ref = (c.match(/^<c\b[^>]*\br="([A-Z]+)/) || [])[1]; if (ref) k = ref.split('').reduce(function (a, l) { return a * 26 + l.charCodeAt(0) - 64; }, 0) - 1; var type = (c.match(/^<c\b[^>]*\bt="(\w+)"/) || [])[1], v = (c.match(/<v\b[^>]*>([\s\S]*?)<\/v>/) || [])[1]; o[k++] = type === 's' ? words[+v] : type === 'inlineStr' ? plain((c.match(/<is>([\s\S]*)<\/is>/) || ['', ''])[1]) : v == null ? '' : plain(v); }); return o; });
+      });
+    });
+  }
+  var ST = { wisconsin: 'WI', illinois: 'IL', michigan: 'MI', minnesota: 'MN', iowa: 'IA' };
+  function fromExport(rows) { // Albi's column names to ours
+    var h = -1; for (var i = 0; i < Math.min(rows.length, 10); i++) if (rows[i].indexOf('Name') > -1 && rows[i].indexOf('Email') > -1) { h = i; break; }
+    if (h < 0) throw new Error('That file doesn\'t have Albi\'s columns. Use Export to Excel on the Contacts or the Organizations list.');
+    var H = rows[h], company = H.indexOf('Mobile Number') < 0, g = function (r, n) { var k = H.indexOf(n); return k < 0 || r[k] == null ? '' : String(r[k]).trim(); };
+    return rows.slice(h + 1).filter(function (r) { return g(r, 'Name').length > 1; }).map(function (r) {
+      var made = g(r, 'Created At'), d = /^\d+(\.\d+)?$/.test(made) ? new Date(Math.round((+made - 25569) * 864e5)) : made ? new Date(made.replace(/(\d{1,2}\/\d{1,2}\/\d{4})(,?\s*)/, '$1 ') + (/[zZ]$|GMT/.test(made) ? '' : ' UTC')) : null, s = g(r, 'State');
+      var o = { kind: company ? 'company' : 'person', name: g(r, 'Name'), types: g(r, 'Type').split(/\s*[,\n]\s*/).filter(Boolean), phone: g(r, company ? 'Phone Number' : 'Mobile Number'), email: g(r, 'Email'), address: [g(r, 'Address 1') || g(r, 'Address'), g(r, 'Address 2')].filter(Boolean).join(', '), city: g(r, 'City'), state: ST[s.toLowerCase()] || s, zip: g(r, 'Zip Code'), referral_source: g(r, 'Referral Source'), salesperson: g(r, 'Salesperson'), made_at: d && !isNaN(d) ? d.toISOString() : null };
+      if (!company) { o.job_title = g(r, 'Job Title'); o.company = g(r, 'Organization'); } return o;
+    });
+  }
+
   var TABS = { info: 'Basic Info', dates: 'Dates', timeline: 'Timeline', money: 'Financial', dry: 'Drybook', files: 'File Manager' };
   function start(el, io, saved) {
     var S = saved || {}, jobs = null, cur = null, tab = TABS[S.tab] ? S.tab : 'info', view = 'All', find = '', col = {}, sort = ['', 1], folder = 'all', sub = 'notes', editing = false, dlg = null, turn = 0;
@@ -81,7 +116,8 @@ window.JGJobs = (function () {
 
     function route() {
       var h = location.hash.slice(1), mine = ++turn; editing = false;
-      if (h === 'new') return io.list().then(function (x) { if (mine === turn) { jobs = x; form(null); } }).catch(fail);
+      if (h === 'directory') { cur = null; return directory(); }
+      if (h === 'new') return Promise.all([io.list(), staffList()]).then(function (x) { return x[0]; }).then(function (x) { if (mine === turn) { jobs = x; form(null); } }).catch(fail);
       if (/^job-/.test(h)) return io.get(h.slice(4)).then(function (d) { if (mine === turn) { if (!cur || cur.job.id !== d.job.id) { tab = TABS[S.tab] ? S.tab : 'info'; folder = 'all'; sub = 'notes'; } S.tab = null; cur = d; detail(); } }).catch(fail);
       return io.list().then(function (x) { if (mine === turn) { jobs = x; cur = null; home(); } }).catch(fail);
     }
@@ -92,12 +128,12 @@ window.JGJobs = (function () {
     var pill = function (s) { return '<span class="st ' + (LOOK[s] || 'Waiting') + '">' + esc(s) + '</span>'; };
     function home() {
       var n = {}; jobs.forEach(function (j) { n[j.status] = (n[j.status] || 0) + 1; }); if (view !== 'All' && !n[view]) view = 'All';
-      el.innerHTML = banner + '<div class="in"><div class="crumb">Projects / All</div><div class="title"><h1>Projects <span class="n">' + jobs.length + '</span></h1><div class="acts"><button id="enc">Bring in from Encircle</button><button class="go" id="new">+ Create new</button></div></div>' +
+      el.innerHTML = banner + '<div class="in"><div class="crumb">Projects / All</div><div class="title"><h1>Projects <span class="n">' + jobs.length + '</span></h1><div class="acts"><button id="book">Directory</button><button id="enc">Bring in from Encircle</button><button class="go" id="new">+ Create new</button></div></div>' +
         '<div class="card list"><div class="tools"><select id="view" aria-label="Choose a view"><option value="All">All projects (' + jobs.length + ')</option>' + ORDER.filter(function (s) { return n[s]; }).map(function (s) { return '<option value="' + s + '"' + (s === view ? ' selected' : '') + '>' + s + ' (' + n[s] + ')</option>'; }).join('') + '</select><input id="find" type="search" placeholder="Search names, phone numbers, addresses and claims" aria-label="Search projects"></div>' +
         '<div class="scroll"><table class="plist"><thead><tr>' + COLS.map(function (c) { return '<th><button data-k="' + c[0] + '">' + c[1] + '<i></i></button></th>'; }).join('') + '</tr><tr class="flt">' + COLS.map(function (c) { return '<td><input data-c="' + c[0] + '" aria-label="Filter by ' + c[1].toLowerCase() + '" value="' + esc(col[c[0]] || '') + '"></td>'; }).join('') + '</tr></thead><tbody></tbody></table></div><p class="tot" id="tot" role="status"></p></div></div>';
       $('#find').value = find; rows();
       $('#find').oninput = function () { find = this.value; rows(); }; $('#view').onchange = function () { view = this.value; rows(); };
-      $('#new').onclick = function () { go('#new'); }; $('#enc').onclick = bring;
+      $('#new').onclick = function () { go('#new'); }; $('#enc').onclick = bring; $('#book').onclick = function () { go('#directory'); };
       each('.flt input', function (i) { i.oninput = function () { col[i.dataset.c] = i.value; rows(); }; });
       each('.plist th button', function (b) { b.onclick = function () { sort = [b.dataset.k, sort[0] === b.dataset.k ? -sort[1] : 1]; rows(); }; });
     }
@@ -146,16 +182,16 @@ window.JGJobs = (function () {
     var TICK = '<svg viewBox="0 0 24 24" aria-label="Done"><circle cx="12" cy="12" r="11" fill="#1f8b4c"/><path d="M7 12.5l3.5 3.5L17 8.8" fill="none" stroke="#fff" stroke-width="2.4"/></svg>', CROSS = '<svg viewBox="0 0 24 24" aria-label="Missing"><circle cx="12" cy="12" r="10" fill="#fff" stroke="#c42b2b" stroke-width="2"/><path d="M12 6.5v7M12 16v1.8" stroke="#c42b2b" stroke-width="2.4"/></svg>';
     var facts = function (a) { return '<dl class="facts">' + a.map(function (x) { return '<div><dt>' + x[0] + '</dt><dd' + (x[1] ? '>' + esc(x[1]) : ' class="na">Not set') + '</dd></div>'; }).join('') + '</dl>'; };
     var reach = function (t, m) { return '<td>' + (m ? '<a href="mailto:' + esc(m) + '">' + esc(m) + '</a>' : '<span class="na">N/A</span>') + '</td><td>' + (t ? '<a href="tel:' + esc(String(t).replace(/[^\d+]/g, '')) + '">' + esc(t) + '</a>' : '<span class="na">N/A</span>') + '</td>'; };
-    var grid = function (title, heads, rows, none) { return '<section class="card"><div class="head"><h2>' + title + '</h2></div>' + (rows.length ? '<div class="scroll"><table><thead><tr>' + heads.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' : '<p class="empty">' + none + '</p>') + '</section>'; };
+    var grid = function (title, heads, rows, none, more) { return '<section class="card"><div class="head"><h2>' + title + '</h2>' + (more || '') + '</div>' + (rows.length ? '<div class="scroll"><table><thead><tr>' + heads.map(function (h) { return '<th>' + h + '</th>'; }).join('') + '</tr></thead><tbody>' + rows.join('') + '</tbody></table></div>' : '<p class="empty">' + none + '</p>') + '</section>'; };
     function gear() { return cur.equipment.map(function (e) { var n = Math.ceil((new Date(e.removed_at || Date.now()) - new Date(e.placed_at)) / 864e5); return '<tr><td><b>' + esc(e.asset || '') + '</b></td><td>' + esc(material(e.type || 'Equipment')) + '</td><td>' + esc(e.label) + '</td><td>' + esc(e.room) + '</td><td>' + nice(e.placed_at) + '</td><td' + (e.removed_at ? '>' + nice(e.removed_at) : ' class="gap">Still there') + '</td><td>' + n + '</td></tr>'; }); }
     var GEAR = ['Asset', 'Type', 'Equipment', 'Room', 'Set', 'Picked up', 'Days'];
     function info(p) {
-      var j = cur.job, c = billing(cur), miss = c.filter(function (x) { return !x[0]; }).length, place = [j.address, j.city, j.state, j.zip].filter(Boolean).join(', '), staff = [[j.project_manager, 'Project Manager'], [j.salesperson, 'Salesperson']].filter(function (x) { return x[0]; });
+      var j = cur.job, c = billing(cur), miss = c.filter(function (x) { return !x[0]; }).length, place = [j.address, j.city, j.state, j.zip].filter(Boolean).join(', ');
       p.innerHTML = '<div class="two"><section class="card"><div class="head"><h2>Basic information</h2></div>' + facts([['Project type', TYPES[j.type_code]], ['Cause of loss', j.cause], ['Status', j.status], ['Property type', j.property_type], ['Date of loss', nice(j.date_of_loss, 1)], ['Location', PLACES[j.location]], ['Address', place], ['Referral source', j.referral_source], ['Year built', j.year_built], ['Insurance', j.insurer], ['Claim number', j.claim_number], ['Deductible', money(j.deductible_cents)]]) + (j.details ? '<div class="long"><dt>Internal details</dt><dd>' + esc(j.details) + '</dd></div>' : '') + '</section>' +
         '<section class="card"><div class="head"><h2>' + (miss ? count(miss, 'thing') + ' missing before billing' : 'Ready to bill') + '</h2></div><ul class="check">' + c.map(function (x) { return '<li class="' + (x[0] ? 'yes' : 'no') + '">' + (x[0] ? TICK : CROSS) + '<div><b>' + x[1] + '</b><small>' + esc(x[2]) + '</small></div></li>'; }).join('') + '</ul></section></div><div id="linked"></div>' +
-        grid('Relationships', ['Name', 'Type', 'Email', 'Phone number', 'Address'], ['<tr><td><b>' + esc(j.customer_name) + '</b></td><td>Customer</td>' + reach(j.phone, j.email) + '<td>' + esc(place) + '</td></tr>'].concat(j.adjuster_name ? ['<tr><td><b>' + esc(j.adjuster_name) + '</b></td><td>Adjuster' + (j.insurer ? ', ' + esc(j.insurer) : '') + '</td>' + reach(j.adjuster_phone, j.adjuster_email) + '<td><span class="na">N/A</span></td></tr>'] : [])) +
-        grid('Assigned staff', ['Staff', 'Project role'], staff.map(function (x) { return '<tr><td><b>' + esc(x[0]) + '</b></td><td>' + x[1] + '</td></tr>'; }), 'Nobody is assigned yet. Press Edit to add a project manager.') +
+        peopleCards() +
         grid('Assigned equipment', GEAR, gear(), 'No equipment yet. It comes in with the project from Encircle.');
+      wirePeople();
       io.matches({ address: j.address, city: j.city }).then(function (m) { // other projects at this address
         var box = $('#linked'); if (!box || cur.job.id !== j.id) return; m = m.filter(function (x) { return x.id !== j.id; });
         if (m.length) box.innerHTML = grid('Linked projects', ['Name', 'Customer', 'Status'], m.map(function (x) { return '<tr><td><a href="#job-' + esc(x.id) + '"><b>' + esc(x.number) + '</b></a></td><td>' + esc(x.customer_name) + '</td><td>' + pill(x.status) + '</td></tr>'; }));
@@ -168,6 +204,122 @@ window.JGJobs = (function () {
       p.innerHTML = '<form class="card" id="df"><div class="head"><h2>Dates</h2></div><div class="g g3"><div><label>Created at<input disabled value="' + when(j.created_at) + '"></label></div><div><label>Last activity<input disabled value="' + when(j.updated_at || j.created_at) + '"></label></div>' + DATES.map(function (d) { return '<div><label>' + d[1] + '<input type="date" name="' + d[0] + '" value="' + esc(D[d[0]] || '') + '"></label></div>'; }).join('') + '</div><p class="msg" id="dm" role="alert"></p><p class="ends left"><button class="go" id="ds">Save</button></p></form><section class="card"><div class="head"><h2>From the field</h2></div><div class="scroll"><table><thead><tr><th>Date</th><th>When</th><th>Where it comes from</th></tr></thead><tbody>' + R.map(function (r) { return '<tr><td><b>' + r[0] + '</b></td><td' + (r[1] ? '>' + r[1] : ' class="na">Not yet') + '</td><td>' + r[2] + '</td></tr>'; }).join('') + '</tbody></table></div></section>';
       $('#df').onsubmit = function (e) { e.preventDefault(); var o = {}, b = $('#ds'); DATES.forEach(function (d) { o[d[0]] = $('#df').elements[d[0]].value; }); b.disabled = true; io.update(j.id, { dates: o }).then(function () { return io.get(j.id); }).then(function (d) { cur = d; detail(); }).catch(function (x) { b.disabled = false; $('#dm').textContent = x.message; }); };
     }
+    // ---- staff on the job, and everyone else connected to it ----
+    var ROLES = [], crew = null, staffList = function () { return crew ? Promise.resolve(crew) : io.staffList().then(function (x) { crew = x; return x; }); };
+    var opts = function (a, on, first) { return (first ? '<option value="">' + first + '</option>' : '') + a.map(function (x) { var v = Array.isArray(x) ? x : [x, x]; return '<option value="' + esc(v[0]) + '"' + (v[0] === on ? ' selected' : '') + '>' + esc(v[1]) + '</option>'; }).join(''); };
+    var kinds = function (x) { return (x.types || []).filter(function (t) { return t !== 'Subcontractor' || !(x.trades || []).length; }).concat((x.trades || []).length ? ['Sub: ' + x.trades.join(', ')] : []).join(', '); };
+    var who = function (x) { return [x.company, kinds(x), x.phone, x.email, x.city].filter(Boolean).join(', '); };
+    function box(html) { if (!dlg || !el.contains(dlg)) { dlg = document.createElement('dialog'); el.appendChild(dlg); dlg.onclick = function (e) { if (e.target === dlg) dlg.close(); }; } dlg.innerHTML = '<div class="d">' + html + '</div>'; if (!dlg.open) dlg.showModal(); var x = q1('#x'); if (x) x.onclick = shut; }
+    function busy(b, go) { b.disabled = true; q1('#pm').textContent = ''; go().catch(function (e) { b.disabled = false; var m = q1('#pm'); if (m) m.textContent = e.message; }); }
+    var MSG = '<p class="msg" id="pm" role="alert"></p>', FITS = [[/sales|project manager/i, 'Project Manager'], [/estimator/i, 'Estimator'], [/carpenter/i, 'Carpenter'], [/tech/i, 'Technician'], [/office|admin/i, 'Accountant/Billing']];
+    var fits = function (r) { var f = FITS.filter(function (x) { return x[0].test(r || ''); })[0]; return f ? f[1] : 'Technician'; };
+    function addStaff() {
+      var id = cur.job.id; box('<h2>Add staff</h2><p role="status">Getting the staff list.</p><p class="ends"><button id="x">Cancel</button></p>');
+      staffList().then(function (c) {
+        if (!dlg.open) return;
+        box('<h2>Add staff</h2><p>Everyone active on your employee list.</p><label>Staff<select id="se">' + opts(c.people.map(function (p) { return [p.id, p.name + (p.role ? ' (' + p.role.replace(/,\s*/g, ', ') + ')' : '')]; }), '', 'Choose') + '</select></label><label>Role on this job<select id="sr">' + opts(c.roles) + '</select></label>' + MSG + '<p class="ends"><button id="x">Cancel</button><button class="go" id="sy">Add</button></p>');
+        q1('#se').onchange = function () { q1('#pm').textContent = ''; var p = c.people.filter(function (p) { return p.id === q1('#se').value; })[0]; if (p) q1('#sr').value = fits(p.role); };
+        q1('#sy').onclick = function () { if (!q1('#se').value) { q1('#pm').textContent = 'Choose who to add.'; return; } busy(this, function () { return io.staffAdd(id, q1('#se').value, q1('#sr').value).then(function () { return fresh(id); }); }); };
+      }).catch(function (e) { box('<h2>Add staff</h2><p role="alert">' + esc(e.message) + '</p><p class="ends"><button id="x">Close</button></p>'); });
+    }
+    function takeOff(name, role, go) { var id = cur.job.id; box('<h2>Take ' + esc(name) + ' off this job?</h2><p>They are on it as ' + esc(role) + '. The history keeps that they were.</p>' + MSG + '<p class="ends"><button id="x">Cancel</button><button class="go" id="ty">Take off</button></p>'); q1('#ty').onclick = function () { busy(this, function () { return go(id).then(function () { return fresh(id); }); }); }; }
+    function addPerson() {
+      var id = cur.job.id, last = 0, timer;
+      box('<h2>Add a relationship</h2><label>Search the directory<input id="pq" type="search" autocomplete="off" placeholder="Name, company, phone or email"></label><div id="ph" class="found"></div>' + MSG + '<p class="ends"><button id="pn">Add someone new</button><button id="x">Cancel</button></p>');
+      var look = function () { var n = ++last, t = q1('#pq').value; io.directory({ q: t, limit: 8 }).then(function (r) { var h = q1('#ph'); if (n !== last || !h) return; h.innerHTML = r.people.length ? '<ul class="hits">' + r.people.map(function (x, i) { return '<li><div><b>' + esc(x.name) + '</b><small>' + esc(who(x)) + '</small></div><button data-i="' + i + '">Choose</button></li>'; }).join('') + '</ul>' + (r.found > r.people.length ? '<small>' + (r.found - r.people.length) + ' more. Keep typing to narrow it.</small>' : '') : '<p class="empty">Nobody by that name yet. Add them as new.</p>'; Array.prototype.forEach.call(h.querySelectorAll('button'), function (b) { b.onclick = function () { relate(r.people[+b.dataset.i]); }; }); }).catch(function (e) { var m = q1('#pm'); if (m) m.textContent = e.message; }); };
+      q1('#pq').oninput = function () { clearTimeout(timer); timer = setTimeout(look, 250); }; q1('#pq').focus(); look();
+      q1('#pn').onclick = function () { var t = q1('#pq').value.trim(); person({ name: /\d|@/.test(t) ? '' : t }, function (x) { relate(x); }); };
+    }
+    function relate(x) {
+      var id = cur.job.id, R = ROLES.filter(function (r) { return r !== 'Customer'; }), on = (x.types || []).filter(function (t) { return R.indexOf(t) > -1; })[0];
+      box('<h2>' + esc(x.name) + '</h2><p>' + esc(who(x)) + '</p><label>How they relate to this job<select id="rr">' + opts(R, on, 'Choose') + '</select></label>' + MSG + '<p class="ends"><button id="x">Cancel</button><button class="go" id="ry">Add to this job</button></p>');
+      q1('#ry').onclick = function () { if (!q1('#rr').value) { q1('#pm').textContent = 'Choose how they relate to this job.'; return; } busy(this, function () { return io.personAdd(id, x.id, q1('#rr').value).then(function () { return fresh(id); }); }); };
+    }
+    // New, or a change to one. Before saving a new one it shows anyone already there with the same name, phone or email.
+    function person(v, done) {
+      var pid = v.person_id || null, others = v.other_jobs || 0, F2 = [['company', 'Company', 1], ['job_title', 'Job title', 1], ['phone', 'Phone number'], ['email', 'Email'], ['address', 'Address'], ['city', 'City'], ['state', 'State'], ['zip', 'ZIP code']];
+      box('<h2>' + (pid ? 'Edit ' + esc(v.name) : 'Add to the directory') + '</h2>' + (others ? '<p class="warnline">Also on ' + count(others, 'other job') + '. A change here shows there too.</p>' : '') + '<form id="pf" class="g g2"><label>Name <input name="name" autocomplete="off" value="' + esc(v.name || '') + '"></label><label>Kind<select name="kind"' + (pid ? ' disabled' : '') + '>' + opts([['person', 'Person'], ['company', 'Company']], v.kind || 'person') + '</select></label>' + F2.map(function (f) { return '<label' + (f[2] ? ' class="ponly"' : '') + '>' + f[1] + '<input name="' + f[0] + '" autocomplete="off" value="' + esc(v[f[0]] || '') + '"></label>'; }).join('') + '<button hidden></button></form>' + MSG + '<div id="pa"></div><p class="ends"><button id="x">Cancel</button><button class="go" id="py">Save</button></p>');
+      var F = q1('#pf'), kind = function () { Array.prototype.forEach.call(dlg.querySelectorAll('.ponly'), function (l) { l.hidden = F.elements.kind.value === 'company'; }); }; F.elements.kind.onchange = kind; kind();
+      var save = function (sure) { busy(q1('#py'), function () {
+        var o = { kind: F.elements.kind.value, name: F.elements.name.value.trim() }; F2.forEach(function (f) { o[f[0]] = f[2] && o.kind === 'company' ? '' : F.elements[f[0]].value.trim(); });
+        return io.personSave(o, pid, sure).then(function (r) {
+          if (!r.ask) return done(Object.assign(o, { id: r.id, types: v.types || [] }));
+          q1('#py').disabled = false; q1('#pa').innerHTML = '<div class="same"><b>Already in the directory?</b><ul class="hits">' + r.ask.map(function (h, i) { return '<li><div><b>' + esc(h.name) + '</b><small>' + esc(who(h)) + '</small></div><button type="button" data-i="' + i + '">Use this one</button></li>'; }).join('') + '</ul><button type="button" id="ps">No, save as new</button></div>';
+          Array.prototype.forEach.call(dlg.querySelectorAll('#pa [data-i]'), function (b) { b.onclick = function () { done(r.ask[+b.dataset.i], true); }; }); q1('#ps').onclick = function () { save(true); }; q1('#pa').scrollIntoView({ block: 'nearest' });
+        }); }); };
+      q1('#py').onclick = function () { save(false); }; F.onsubmit = function (e) { e.preventDefault(); save(false); };
+    }
+    function peopleCards() {
+      var j = cur.job, P = cur.people || [], S2 = cur.staff || [], has = function (r) { return S2.some(function (s) { return s.role === r; }); }, loose = [[j.project_manager, 'Project Manager'], [j.salesperson, 'Salesperson']].filter(function (x) { return x[0] && !has(x[1]); }), na = '<span class="na">N/A</span>'; ROLES = cur.people_roles || ROLES;
+      return grid('Relationships', ['Name', 'Relationship', 'Email', 'Phone number', 'Address', ''], P.map(function (x, i) { var main = x.role === 'Customer' && x.from_job, at = [x.address, x.city, x.state, x.zip].filter(Boolean).join(', '); return '<tr><td><b>' + esc(x.name) + '</b>' + (x.company ? '<small>' + esc(x.company) + '</small>' : '') + '</td><td>' + esc(x.role) + '</td>' + reach(x.phone, x.email) + '<td>' + (esc(at) || na) + '</td><td class="do"><button data-pe="' + i + '">Edit</button>' + (main ? '' : '<button data-pr="' + i + '">Remove</button>') + '</td></tr>'; }), '', '<button id="ap">+ Add relationship</button>') +
+        grid('Assigned staff', ['Staff', 'Project role', 'Email', 'Phone number', ''], S2.map(function (x, i) { return '<tr><td><b>' + esc(x.name) + '</b>' + (x.left ? '<small>No longer on staff</small>' : '') + '</td><td>' + esc(x.role) + '</td>' + reach(x.phone, x.email) + '<td class="do"><button data-sr="' + i + '">Remove</button></td></tr>'; }).concat(loose.map(function (x) { return '<tr><td><b>' + esc(x[0]) + '</b><small>Name only, not picked from the staff list</small></td><td>' + x[1] + '</td><td>' + na + '</td><td>' + na + '</td><td></td></tr>'; })), 'Nobody is assigned yet.', '<button id="as">+ Add staff</button>');
+    }
+    function wirePeople() {
+      var id = cur.job.id; $('#ap').onclick = addPerson; $('#as').onclick = addStaff;
+      each('[data-pe]', function (b) { b.onclick = function () { person(cur.people[+b.dataset.pe], function () { return fresh(id); }); }; });
+      each('[data-pr]', function (b) { b.onclick = function () { var x = cur.people[+b.dataset.pr]; takeOff(x.name, x.role, function (id) { return io.personRemove(id, x.link); }); }; });
+      each('[data-sr]', function (b) { b.onclick = function () { var x = cur.staff[+b.dataset.sr]; takeOff(x.name, x.role, function (id) { return io.staffRemove(id, x.link); }); }; });
+    }
+
+    // ---- the directory: one record per person or company, searched on the server, 50 at a time ----
+    var dir = { q: '', kind: '', type: '' }, pulled = 0;
+    function directory() {
+      el.innerHTML = banner + '<div class="in"><div class="crumb"><button class="back" id="back">Projects</button> / Directory</div><div class="title"><h1>Directory <span class="n" id="dn"></span></h1><div class="acts"><button id="dr" hidden></button><button id="dl">Bring in from Albi</button><button class="go" id="da">+ Add</button></div></div><p id="du" role="status" class="hint"></p><div class="card list"><div class="tools three"><select id="dk" aria-label="People or companies">' + opts([['', 'People and companies'], ['person', 'People'], ['company', 'Companies']], dir.kind) + '</select><select id="dt" aria-label="Type"><option value="">Every type</option></select><input id="dq" type="search" placeholder="Search names, companies, phone numbers and emails" aria-label="Search the directory"></div><div class="scroll"><table class="dir"><thead><tr><th>Name</th><th>Type</th><th>Company</th><th>Phone number</th><th>Email</th><th>Town</th><th>Comes from</th><th>Jobs</th></tr></thead><tbody></tbody></table></div><p class="tot" role="status"></p></div></div>'; dlg = null;
+      $('#back').onclick = function () { go(''); }; $('#dq').value = dir.q; var shown = [], last = 0, timer;
+      var load = function (more) { var n = ++last; return io.directory({ q: dir.q, kind: dir.kind, type: dir.type, skip: more === 1 ? shown.length : 0, limit: 50 }).then(function (r) {
+        if (n !== last || !$('.dir')) return; shown = more === 1 ? shown.concat(r.people) : r.people; $('#dn').textContent = r.total.toLocaleString('en-US'); $('#dt').innerHTML = opts(r.types, dir.type, 'Every type');
+        $('#dr').hidden = !r.review; $('#dr').textContent = r.review === 1 ? '1 possible repeat' : r.review.toLocaleString('en-US') + ' possible repeats';
+        $('.dir tbody').innerHTML = shown.map(function (x, i) { var j = (x.jobs || 0) + (x.rebuild_jobs || 0); return '<tr><td><button class="lnk" data-i="' + i + '">' + esc(x.name) + '</button>' + (x.job_title ? '<small>' + esc(x.job_title) + '</small>' : '') + '</td><td>' + esc(kinds(x)) + '</td><td>' + esc(x.company || '') + '</td><td>' + esc(x.phone || '') + '</td><td>' + esc(x.email || '') + '</td><td>' + esc(x.city || '') + '</td><td>' + esc((x.came_from || ['Added here']).join(', ')) + '</td><td>' + (j || '') + '</td></tr>'; }).join('') || '<tr><td colspan="8" class="empty">' + (r.total ? 'Nobody matches. Clear the search.' : 'Empty so far. Bring your contacts in from Albi, or add someone.') + '</td></tr>';
+        $('.tot').innerHTML = 'Showing ' + shown.length + ' of ' + r.found.toLocaleString('en-US') + (shown.length < r.found ? ' <button id="dm">Show more</button>' : ''); if ($('#dm')) $('#dm').onclick = function () { this.disabled = true; load(1); };
+        each('.dir [data-i]', function (b) { b.onclick = function () { card(shown[+b.dataset.i], load); }; });
+        if (r.follows && Date.now() - pulled > 6e5) { pulled = Date.now(); follow(load); }
+      }).catch(fail); };
+      $('#dq').oninput = function () { dir.q = this.value; clearTimeout(timer); timer = setTimeout(load, 250); }; $('#dk').onchange = function () { dir.kind = this.value; load(); }; $('#dt').onchange = function () { dir.type = this.value; load(); };
+      $('#da').onclick = function () { person({}, function () { shut(); return load(); }); }; $('#dl').onclick = function () { fromAlbi(load); }; $('#dr').onclick = function () { repeats(load); }; return load();
+    }
+    function follow(load) { // brings over what was added or changed in the sales app and on the platform since last time
+      var sum = 0, step = function () { return io.directoryPull().then(function (r) { sum += r.done; var u = $('#du'); if (u) u.textContent = r.done ? 'Bringing in new and changed contacts: ' + sum.toLocaleString('en-US') + ' so far.' : ''; if (r.done >= 300) return step(); if (u) u.textContent = sum ? sum.toLocaleString('en-US') + ' new or changed ' + (sum === 1 ? 'contact' : 'contacts') + ' came in from the platform and the sales app.' : ''; if (sum) return load(); }); };
+      return step().catch(function (e) { var u = $('#du'); if (u) u.textContent = 'New contacts could not be brought in just now. ' + e.message; });
+    }
+    var FROM = { albi_company: 'Albi, companies', albi_contact: 'Albi, contacts', albi_export: 'Albi, newest list', sales_partner: 'Sales app, partners', sales_contact: 'Sales app, contacts', sub: 'Platform, subs', sub_person: 'Platform, subs', rebuild_job: 'Rebuild job', rebuild_albi: 'Rebuild job, from Albi', door_knock: 'Sales app, loss chase', rebuttal: 'Adjuster rebuttals' };
+    function card(x, load) { // one person or company: how to reach them, their jobs, and everywhere they came from
+      box('<h2>' + esc(x.name) + '</h2>' + facts([['Type', kinds(x)], ['Company', x.company], ['Phone number', [x.phone].concat(x.more_phones || []).filter(Boolean).join(', ')], ['Email', [x.email].concat(x.more_emails || []).filter(Boolean).join(', ')], ['Address', [x.address, x.city, x.state, x.zip].filter(Boolean).join(', ')]]) + '<div id="pw"><p class="hint" role="status">Looking up their history.</p></div>' + '<p class="ends"><button id="x">Close</button><button class="go" id="ce">Edit</button></p>');
+      q1('#ce').onclick = function () { person(Object.assign({ person_id: x.id, other_jobs: x.jobs }, x), function () { shut(); return load(); }); };
+      io.personMore(x.id).then(function (m) {
+        var w = q1('#pw'); if (!w) return; var H = function (t, a) { return a.length ? '<h3>' + t + '</h3><ul class="plainlist">' + a.map(function (i) { return '<li>' + i + '</li>'; }).join('') + '</ul>' : ''; };
+        w.innerHTML = H('Jobs', m.jobs.map(function (j) { return '<a href="#job-' + esc(j.id) + '">' + esc(j.number) + '</a>, ' + esc(j.role); }).concat(m.rebuild.map(function (r) { return esc(r) + ', on Rebuild'; }))) +
+          H('Sales history', m.sales.map(function (s) { return esc([s.rep && 'Rep: ' + s.rep, s.visits ? count(s.visits, 'visit') : '', s.last_visit && 'last on ' + nice(s.last_visit, 1)].filter(Boolean).join(', ') || 'No visits yet') + (s.notes ? '<br>' + esc(s.notes) : '') + (s.last_talk ? '<br>' + esc(s.last_talk) : ''); })) +
+          H('Where this came from', m.sources.map(function (s) { return '<b>' + (FROM[s.src] || esc(s.src)) + '</b>: ' + esc([s.name, s.phone, s.email].filter(Boolean).join(', ')); })); Array.prototype.forEach.call(w.querySelectorAll('a'), function (a) { a.onclick = shut; });
+      }).catch(function (e) { var w = q1('#pw'); if (w) w.innerHTML = '<p class="msg">' + esc(e.message) + '</p>'; });
+    }
+    // Pairs that may be the same. Nothing is joined until someone says so, and the last answer can be taken back.
+    function repeats(after) {
+      var done = null, show = function () { return io.reviewList().then(function (r) {
+        var p = r.pairs[0], undo = done ? '<p class="hint">' + done.text + ' <button id="ru">Undo</button></p>' : '';
+        if (!p) box('<h2>Possible repeats</h2>' + undo + '<p>Nothing left to look at.</p><p class="ends"><button id="x">Close</button></p>');
+        else {
+          var side = function (x, i) { return '<div class="side2"><b>' + esc(x.name) + '</b>' + [kinds(x), x.company, x.phone, x.email, [x.address, x.city].filter(Boolean).join(', ')].filter(Boolean).map(function (t) { return '<small>' + esc(t) + '</small>'; }).join('') + '<button data-k="' + i + '">Same, keep this name</button></div>'; };
+          box('<h2>Are these the same?</h2><p class="hint">' + esc(p.why) + '. ' + (r.left === 1 ? 'The last one.' : r.left.toLocaleString('en-US') + ' left.') + '</p>' + undo + '<div class="pair">' + side(p.two[0], 0) + side(p.two[1], 1) + '</div>' + MSG + '<p class="ends"><button id="x">Close</button><button class="go" id="rn">Not the same</button></p>');
+          var say = function (b, keep, other, same) { busy(b, function () { return io.reviewDecide(keep.id, other.id, same).then(function () { done = { keep: keep.id, other: other.id, text: same ? esc(other.name) + ' was joined to ' + esc(keep.name) + '.' : 'Kept apart.' }; return show(); }); }); };
+          Array.prototype.forEach.call(dlg.querySelectorAll('[data-k]'), function (b) { b.onclick = function () { say(b, p.two[+b.dataset.k], p.two[1 - b.dataset.k], true); }; }); q1('#rn').onclick = function () { say(this, p.two[0], p.two[1], false); };
+        }
+        if (q1('#ru')) q1('#ru').onclick = function () { this.disabled = true; var d = done; io.reviewDecide(d.keep, d.other, false, true).then(function () { done = null; return show(); }).catch(function (e) { done = null; if (q1('#pm')) q1('#pm').textContent = e.message; }); };
+      }); };
+      box('<h2>Possible repeats</h2><p role="status">Getting the list.</p><p class="ends"><button id="x">Close</button></p>'); dlg.onclose = function () { this.onclose = null; after(); }; show().catch(function (e) { box('<h2>Possible repeats</h2><p role="alert">' + esc(e.message) + '</p><p class="ends"><button id="x">Close</button></p>'); });
+    }
+    // Albi's own Excel export of its Contacts and Organizations lists. Read here in the browser, then saved to the private directory.
+    function fromAlbi(after) {
+      var sets = [], all = function () { return sets.reduce(function (a, s) { return a.concat(s.rows); }, []); };
+      box('<h2>Bring in from Albi</h2><ol class="how"><li>In Albi open <b>Relationships</b>, then <b>Contacts</b>, and press <b>Export to Excel</b>.</li><li>Do the same under <b>Organizations</b>.</li><li>' + (io.sample ? 'Choose both files. Here in the preview, a made-up list stands in for them.' : 'Choose both files here.') + '</li></ol>' + (io.sample ? '<p><button id="fs">Use the made-up list</button></p>' : '<label>The files from Albi<input id="ff" type="file" multiple accept=".xlsx,.csv"></label>') + '<p id="fw" role="status"></p>' + MSG + '<div class="bar" hidden><i style="width:0"></i></div><p class="ends"><button id="x">Close</button><button class="go" id="fy" disabled>Bring them in</button></p>');
+      var ready = function () { var c = function (k) { return all().filter(function (r) { return r.kind === k; }).length; }, n = function (k, w) { return c(k).toLocaleString('en-US') + ' ' + w; }; q1('#fw').textContent = all().length ? 'Found ' + n('person', 'people') + ' and ' + n('company', 'companies') + '. Anyone already here is updated, not doubled.' : ''; q1('#fy').disabled = !all().length; };
+      if (io.sample) q1('#fs').onclick = function () { sets = [{ rows: io.albiList() }]; ready(); };
+      else q1('#ff').onchange = function () { q1('#pm').textContent = ''; Promise.all(Array.prototype.map.call(this.files, function (f) { return readSheet(f).then(fromExport).then(function (rows) { return { rows: rows }; }); })).then(function (x) { sets = x; ready(); }).catch(function (e) { sets = []; ready(); q1('#pm').textContent = e.message; }); };
+      q1('#fy').onclick = function () { busy(this, function () {
+        var rows = all().sort(function (a, b) { return (a.kind === 'company' ? 0 : 1) - (b.kind === 'company' ? 0 : 1); }), at = 0, sum = { added: 0, updated: 0 }; q1('.bar').hidden = false;
+        var step = function () { return io.directoryLoad(rows.slice(at, at + 200)).then(function (r) { at += 200; sum.added += r.added; sum.updated += r.updated; if (!q1('#fw')) return; q1('.bar i').style.width = Math.min(100, 100 * at / rows.length) + '%'; q1('#fw').textContent = at < rows.length ? at.toLocaleString('en-US') + ' of ' + rows.length.toLocaleString('en-US') + ' done. Keep this page open.' : sum.added.toLocaleString('en-US') + ' added, ' + sum.updated.toLocaleString('en-US') + ' updated.'; if (at < rows.length) return step(); return after(); }); };
+        return step(); }); };
+    }
+
     // ---- Send to Encircle: shows what goes, looks for the job there first, and asks. Each one costs JG a job in Encircle. ----
     var SENT = [['policyholder_name', 'Customer'], ['contractor_identifier', 'Job number'], ['full_address', 'Address'], ['policyholder_phone_number', 'Phone'], ['policyholder_email_address', 'Email'], ['type_of_loss', 'Type of loss'], ['loss_details', 'Cause'], ['date_of_loss', 'Date of loss'], ['insurance_company_name', 'Insurance company'], ['insurer_identifier', 'Claim number'], ['policy_number', 'Policy number'], ['adjuster_name', 'Adjuster'], ['project_manager_name', 'Project manager']];
     var q1 = function (s) { return dlg.querySelector(s); }, shut = function () { dlg.close(); }, fresh = function (id) { return io.get(id).then(function (d) { if (cur && cur.job.id === id) { cur = d; if (dlg.open) dlg.close(); detail(); } }); };
@@ -280,11 +432,13 @@ window.JGJobs = (function () {
         var k = f[0], t = f[4], val = v[k] == null ? '' : v[k], at = ' id="f-' + k + '" name="' + k + '"';
         if (t && typeof t === 'object') { var o = Array.isArray(t) ? t.map(function (x) { return [x, x]; }) : Object.keys(t).map(function (x) { return [x, t[x]]; }); return '<select' + at + '><option value="">Choose</option>' + o.map(function (x) { return '<option value="' + esc(x[0]) + '"' + (x[0] === val ? ' selected' : '') + '>' + esc(x[1]) + (k === 'type_code' ? ' (' + x[0] + ')' : '') + '</option>'; }).join('') + '</select>'; }
         if (t === 'area') return '<textarea' + at + '>' + esc(val) + '</textarea>';
-        return '<input' + at + ' autocomplete="off" type="' + (t === 'money' ? 'text" inputmode="decimal' : t || 'text') + '"' + (k === 'date_of_loss' ? ' max="' + day(Date.now()) + '"' : '') + (k === 'insurer' || k === 'project_manager' ? ' list="l-' + k + '"' : '') + ' value="' + esc(val) + '">';
+        return '<input' + at + ' autocomplete="off" type="' + (t === 'money' ? 'text" inputmode="decimal' : t || 'text') + '"' + (k === 'date_of_loss' ? ' max="' + day(Date.now()) + '"' : '') + (k === 'insurer' ? ' list="l-insurer"' : '') + ' value="' + esc(val) + '">';
       };
       el.innerHTML = banner + '<div class="in"><div class="crumb"><button class="back" id="back">' + (j ? esc(j.number) : 'Projects') + '</button> / ' + (j ? 'Edit' : 'New') + '</div><div class="title"><h1>' + (j ? 'Edit ' + esc(j.number) : 'New project') + '</h1></div><form class="card form" novalidate><div id="same"></div>' +
         FIELDS.map(function (g) { return '<section><h2>' + g[0] + '</h2><div class="g">' + g[1].filter(function (f) { return !(j && f[0] === 'type_code'); }).map(function (f) { return '<div class="' + f[2] + '"><label' + (f[3] ? ' class="need"' : '') + '>' + f[1] + (f[3] ? ' <em>needed</em>' : '') + input(f) + '</label><p class="msg" id="m-' + f[0] + '"></p></div>'; }).join('') + '</div></section>'; }).join('') +
-        '<div class="foot"><button type="button" id="cancel">' + (j ? 'Cancel' : 'Back to list') + '</button><button class="go" id="save">' + (j ? 'Save' : 'Create') + '</button><p class="msg" id="err" role="alert"></p><p id="will"></p></div><datalist id="l-insurer">' + names('insurer').map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist><datalist id="l-project_manager">' + names('project_manager').map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></form></div>';
+        (j ? '<section><p class="hint">Staff, and everyone else on the job, are changed on the Basic Info tab.</p></section>' : '<section><h2>Assigned staff</h2><div class="g">' + [['Project Manager', 'Project manager'], ['Salesperson', 'Salesperson']].map(function (r) { return '<div><label>' + r[1] + '<select name="staff" data-role="' + r[0] + '">' + opts(crew.people.map(function (p) { return [p.id, p.name]; }), (v.staff || {})[r[0]], 'Choose') + '</select></label></div>'; }).join('') + '</div></section>') +
+        '<div class="foot"><button type="button" id="cancel">' + (j ? 'Cancel' : 'Back to list') + '</button><button class="go" id="save">' + (j ? 'Save' : 'Create') + '</button><p class="msg" id="err" role="alert"></p><p id="will"></p></div><datalist id="l-insurer">' + names('insurer').map(function (x) { return '<option value="' + esc(x) + '">'; }).join('') + '</datalist></form></div>';
+      var picks = function () { return Array.prototype.map.call(el.querySelectorAll('[name=staff]'), function (s) { return { employee_id: s.value, role: s.dataset.role }; }).filter(function (x) { return x.employee_id; }); };
       var F = $('form'), val = function (k) { return F.elements[k] ? F.elements[k].value.trim() : ''; }, leave = function () { if (j) { editing = false; detail(); } else go(''); };
       $('#back').onclick = $('#cancel').onclick = leave;
       var will = function () { if (j) return; var n = val('customer_name'), t = val('type_code'), last = shortName(n); $('#will').textContent = last && t ? 'It will be named ' + last + ', then the next number, then ' + t + '.' : 'Four fields are needed to start. The rest can wait.'; };
@@ -305,7 +459,7 @@ window.JGJobs = (function () {
         FIELDS.forEach(function (g) { g[1].forEach(function (f) { var m = $('#m-' + f[0]); if (m) { m.textContent = bad[f[0]] || ''; F.elements[f[0]].classList.toggle('bad', !!bad[f[0]]); } }); });
         var first = Object.keys(bad)[0]; if (first) { F.elements[first].focus(); $('#err').textContent = 'Check the fields in red.'; return; }
         $('#save').disabled = true; $('#err').textContent = '';
-        (j ? io.update(j.id, out).then(function () { return j.id; }) : io.create(out).then(function (x) { return x.id; })).then(function (id) { tab = 'info'; go('#job-' + id); }).catch(function (x) { $('#save').disabled = false; $('#err').textContent = x.message; });
+        (j ? io.update(j.id, out).then(function () { return j.id; }) : io.create(out, picks()).then(function (x) { return x.id; })).then(function (id) { tab = 'info'; go('#job-' + id); }).catch(function (x) { $('#save').disabled = false; $('#err').textContent = x.message; });
       };
       window.scrollTo(0, 0);
     }
@@ -325,7 +479,7 @@ window.JGJobs = (function () {
     }
 
     window.addEventListener('hashchange', route); route();
-    return { state: function () { var F = $('form'), o = null; if (F && !editing) { o = {}; Array.prototype.forEach.call(F.elements, function (x) { if (x.name) o[x.name] = x.value; }); } return { tab: tab, draft: o }; } };
+    return { state: function () { var F = $('form'), o = null; if (F && !editing) { o = {}; Array.prototype.forEach.call(F.elements, function (x) { if (x.name === 'staff') (o.staff = o.staff || {})[x.dataset.role] = x.value; else if (x.name) o[x.name] = x.value; }); } return { tab: tab, draft: o }; } };
   }
-  return { start: start, shortName: shortName, drying: drying, billing: billing, steps: steps };
+  return { start: start, readSheet: readSheet, fromExport: fromExport, shortName: shortName, drying: drying, billing: billing, steps: steps };
 })();
