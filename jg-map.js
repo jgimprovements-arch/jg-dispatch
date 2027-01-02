@@ -39,10 +39,23 @@
   var HOME = [-90.15, 43.0, -87.45, 45.35];   // the part of Wisconsin shown first
 
   function liveSource() {
-    function get(path) {
+    function once(path) {
       return fetch(SB + path, { headers: { apikey: KEY, Authorization: 'Bearer ' + KEY } }).then(function (r) {
         if (!r.ok) throw new Error('map data ' + r.status);
         return r.json();
+      });
+    }
+    // A phone with a weak signal can lose or stall a request. Ask again after 6 seconds, or 1.5 after an error, three times in all.
+    function get(path) {
+      return new Promise(function (done, fail) {
+        var left = 3, open = 0, ok = false;
+        function go() {
+          if (ok || !left) return;
+          left--; open++;
+          once(path).then(function (d) { ok = true; done(d); }, function (e) { open--; if (left) setTimeout(go, 1500); else if (!open) fail(e); });
+          if (left) setTimeout(go, 6000);
+        }
+        go();
       });
     }
     return {
