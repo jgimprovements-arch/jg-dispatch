@@ -11,7 +11,7 @@
 <link href="https://fonts.googleapis.com/css2?family=DM+Mono:wght@400;500&family=DM+Sans:wght@400;500;600;700&display=swap" rel="stylesheet">
 <script src="auth.js?v=20261231-1"></script>
 <!-- Shared constants/permissions/market — keep ?v= in sync with sales-shared.js VERSION -->
-<script src="sales-shared.js?v=2026-08-11-contacts"></script>
+<script src="sales-shared.js?v=2027-01-01-owner"></script>
 <script src="https://accounts.google.com/gsi/client" async defer></script>
 <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
 <style>
@@ -401,6 +401,15 @@ function _ve(v) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;')
     .replace(/'/g, '&#39;');
+}
+
+// Sales rep names for lists and pickers, without the owner. Pass the saved
+// value of a contact so an old record keeps its rep.
+function _salesReps(keep) {
+  return (window.JG_SHARED && window.JG_SHARED.salesRepNames) ? window.JG_SHARED.salesRepNames(keep) : ['Brent','David','Kristina','Rylan'];
+}
+function _isSalesRepName(n) {
+  return (window.JG_SHARED && window.JG_SHARED.isSalesRep) ? window.JG_SHARED.isSalesRep(n) : n !== 'Josh';
 }
 
 // Single source of truth for building the rep-assignment dropdown options.
@@ -924,10 +933,7 @@ function mkRepFilter() {
   if (isAdmin()) {
     // Source rep list from JG_SHARED so it stays in sync with the rest of the
     // platform. Deduplicate (JG_SHARED.REPS has two aliases for Rylan and Josh).
-    var repsMap = (window.JG_SHARED && window.JG_SHARED.REPS) || REPS;
-    var seen = {}; var repNames = [];
-    Object.keys(repsMap).forEach(function(email){ var n = repsMap[email]; if (!seen[n]) { seen[n] = 1; repNames.push(n); } });
-    repNames.sort();
+    var repNames = _salesReps();
 
     var active = ST.filterRep && ST.filterRep !== 'All';
     var bg = active ? 'var(--navy)' : 'var(--surface)';
@@ -1208,7 +1214,7 @@ async function logTouch(data) {
   // Auto-assign partner if unclaimed (first touch claims it)
   if (data.partner_id) {
     var partner = ST.partners.find(function(p){ return p.id === data.partner_id; });
-    if (partner && !partner.assigned_to) {
+    if (partner && !partner.assigned_to && _isSalesRepName(rep)) {
       await sb('/rest/v1/sales_partners?id=eq.'+data.partner_id, {
         method:'PATCH', body:JSON.stringify({assigned_to: rep, updated_at: new Date().toISOString()})
       });
@@ -3035,14 +3041,7 @@ function _renderNow() {
     // ── Filter / search / group-by row ─────────────────────────────────────
     // Rep list sourced from JG_SHARED when available (same pattern as the
     // Partners rep filter). Deduplicated.
-    var touchReps = [];
-    var _seen = {};
-    var _repsMap = (window.JG_SHARED && window.JG_SHARED.REPS) || REPS;
-    Object.keys(_repsMap).forEach(function(em){
-      var n = _repsMap[em];
-      if (!_seen[n]) { _seen[n] = 1; touchReps.push(n); }
-    });
-    touchReps.sort();
+    var touchReps = _salesReps();
 
     // Small helper for the filter dropdowns — same visual style used elsewhere
     // (navy fill when active, gray-white when "All"). Keeps the bar consistent.
@@ -4068,7 +4067,7 @@ function _renderNow() {
         if (r.referrer_partner_id) unassignedRep.partners[r.referrer_partner_id] = true;
       }
     });
-    var repList = Object.values(byRep).sort(function(a,b){ return b.invoiced - a.invoiced; });
+    var repList = Object.values(byRep).filter(function(x){ return _isSalesRepName(x.rep); }).sort(function(a,b){ return b.invoiced - a.invoiced; });
     // The rep-selector panel is admin-only. Reps don't see siblings' totals
     // or have any way to switch off their own view — they're auto-pinned.
     if (_viewerIsAdmin && (repList.length > 0 || unassignedRep.count > 0)) {
@@ -4261,7 +4260,7 @@ function _renderNow() {
 
   // ── ADMIN TAB ─────────────────────────────────────────────────────────────
   if (ST.tab === 'admin' && isAdmin()) {
-    var reps = ['Kristina','Rylan','David','Brent','Josh'];
+    var reps = ['Kristina','Rylan','David','Brent'];
     h += '<div style="margin-bottom:20px;">';
     h += '<div style="font-size:13px;font-weight:700;color:var(--navy);margin-bottom:4px;">🔐 Admin Panel</div>';
     h += '<div style="font-size:12px;color:var(--muted);">Manage rep assignments, partner ownership, and platform access.</div>';
@@ -4279,7 +4278,7 @@ function _renderNow() {
       h += '<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px;">';
       h += '<div style="width:36px;height:36px;border-radius:50%;background:var(--navy);display:flex;align-items:center;justify-content:center;font-size:14px;font-weight:700;color:#fff;">'+rep[0]+'</div>';
       h += '<div><div style="font-size:13px;font-weight:700;color:var(--navy);">'+rep+'</div>';
-      h += '<div style="font-size:10px;color:var(--muted);">'+(rep==='Josh'?'Admin':'Sales Rep')+'</div></div></div>';
+      h += '<div style="font-size:10px;color:var(--muted);">Sales Rep</div></div></div>';
       h += '<div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:6px;">';
       h += '<div style="text-align:center;background:rgba(13,45,94,.05);border-radius:6px;padding:6px;"><div style="font-size:16px;font-weight:700;color:var(--navy);">'+assigned+'</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase;">Assigned</div></div>';
       h += '<div style="text-align:center;background:rgba(232,93,4,.05);border-radius:6px;padding:6px;"><div style="font-size:16px;font-weight:700;color:var(--orange);">'+weekT+'</div><div style="font-size:9px;color:var(--muted);text-transform:uppercase;">This Week</div></div>';
@@ -4300,7 +4299,7 @@ function _renderNow() {
         h += '<div style="flex:1;font-size:12px;font-weight:600;">'+p.name+'<span style="font-size:10px;font-weight:400;color:var(--muted);margin-left:6px;">'+(p.city||'')+'</span></div>';
         var pid2=p.id; h += '<select style="font-size:11px;padding:4px 8px;border-radius:5px;border:1px solid var(--border);background:#fff;" onchange="assignPartner(\''+pid2+'\',this.value)">';
         h += '<option value="">Assign to...</option>';
-        ['Kristina','Rylan','David','Brent','Josh'].forEach(function(n){
+        reps.forEach(function(n){
           h += '<option>'+n+'</option>';
         });
         h += '</select></div>';
@@ -4313,7 +4312,7 @@ function _renderNow() {
     h += '<div style="background:var(--surface);border:1px solid var(--border);border-radius:10px;padding:16px;">';
     h += '<div style="font-size:12px;font-weight:700;color:var(--navy);margin-bottom:10px;">Bulk Assign Unassigned Partners</div>';
     h += '<div style="display:flex;gap:10px;align-items:center;flex-wrap:wrap;">';
-    ['Kristina','Rylan','David','Brent','Josh'].forEach(function(rep) {
+    reps.forEach(function(rep) {
       h += '<button style="padding:6px 14px;border-radius:6px;border:none;background:var(--navy);color:#fff;font-size:11px;font-weight:600;cursor:pointer;" onclick="bulkAssign(\''+rep+'\')">' + 'Assign all → '+rep+'</button>';
     });
     h += '</div></div>';
@@ -4600,18 +4599,8 @@ function _buildModalHtml() {
       // text so they can't reassign partners from the edit form. Mirrors the
       // mobile partner edit sheet and the canReassign() check enforced
       // elsewhere. Rep list sourced from JG_SHARED when available.
-      var assignedReps = [];
-      if (window.JG_SHARED && window.JG_SHARED.REPS) {
-        var seen = {};
-        Object.keys(window.JG_SHARED.REPS).forEach(function(em){
-          var n = window.JG_SHARED.REPS[em];
-          if (!seen[n]) { seen[n] = 1; assignedReps.push(n); }
-        });
-        assignedReps.sort();
-      } else {
-        assignedReps = ['Brent','David','Josh','Kristina','Rylan'];
-      }
       var currentAssign = (editP && editP.assigned_to) || '';
+      var assignedReps = _salesReps(currentAssign);
       // Assignment is now fully open — any rep can reassign any partner to
       // anyone. Small-team tool, no permission gating. Previously admin-only.
       mh += '<div class="form-group"><label class="form-label">Assigned Sales Rep</label>';

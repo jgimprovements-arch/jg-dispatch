@@ -800,7 +800,7 @@ async function loadAll() {
 
   // Load commissions (all rows; visibility filtered at render time)
   var coms = await sb('/rest/v1/commissions?select=*&order=earned_date.desc&limit=2000');
-  ST.commissions = coms || [];
+  ST.commissions = (coms || []).filter(function(c){ return !_isNoCommissionRow(c); });
 
   // Preload pending vacation requests for accurate badge count (full refresh happens on Time Off tab visit)
   try {
@@ -4931,6 +4931,35 @@ async function logActivity(action, detail, category, employeeName) {
 var _archiveData = null;  // cached list of archive records
 var _archiveFilter = { employee: 'All', year: 'All', search: '' };
 
+// ── PEOPLE WHO NEVER EARN COMMISSION ───────────────────────────────────
+// The owner (Josh, Jan 1, 2027: "I should never show up in the sales sheet").
+// Matched by employee record id, so nobody else named Greil is touched. His
+// jobs stay his in Albi; they just aren't commission jobs, so they are left
+// out here and never counted as an unrecognized rep. The database refuses a
+// commission for him too (trigger commissions_no_owner).
+var NO_COMMISSION_EMP_IDS = ['43363cb0-cb20-490e-a121-854e647f76ff'];
+// Ways Albi could spell his name, on top of what his employee record says.
+var NO_COMMISSION_NAMES = ['josh greil', 'joshua greil', 'greil josh', 'greil joshua'];
+
+function _commNameKey(n) {
+  return String(n || '').toLowerCase().replace(/[^a-z]+/g, ' ').trim();
+}
+function _isNoCommissionEmp(emp) {
+  return !!emp && NO_COMMISSION_EMP_IDS.indexOf(emp.id) !== -1;
+}
+function _isNoCommissionName(name) {
+  var k = _commNameKey(name);
+  if (!k) return false;
+  if (NO_COMMISSION_NAMES.indexOf(k) !== -1) return true;
+  return (ST.employees || []).some(function(e) {
+    return _isNoCommissionEmp(e) && (k === _commNameKey(e.name) || k === _commNameKey(e.albi_salesperson_name));
+  });
+}
+function _isNoCommissionRow(c) {
+  if (c.employee_id) return NO_COMMISSION_EMP_IDS.indexOf(c.employee_id) !== -1;
+  return _isNoCommissionName(c.employee_name);
+}
+
 // ── COMMISSION PREVIEW (from Albi closed jobs) ─────────────────────────
 // State for the preview panel
 var _commPreviewData = null;  // cached Albi closed jobs with salesperson
@@ -5025,6 +5054,7 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
   var eligible = _commPreviewData.filter(function(j) {
     if (!j.closedBoolean) return false;           // must be marked closed in Albi
     if (!j.salesPerson || !j.salesPerson.trim()) return false;  // must have rep assigned
+    if (_isNoCommissionName(j.salesPerson)) return false;       // owner's jobs aren't commission jobs
     var actual = parseFloat(j.actualRevenue || 0);
     if (!(actual > 0)) return false;              // must have ACTUAL revenue posted (not estimate)
     var d = j.closedDate ? new Date(j.closedDate) : null;
@@ -5050,8 +5080,8 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
   // default_commission_rate set, OR their albi_salesperson_name is
   // explicitly populated (opt-in signal). This excludes owners, admins,
   // PMs, and technicians who happen to be named on Albi jobs from
-  // showing up in the commission preview. Josh Greil and similar
-  // non-sales employees are filtered out at the match layer AND the
+  // showing up in the commission preview (the owner is already gone,
+  // see _isNoCommissionName). They are filtered out at the match layer AND the
   // "unrecognized rep name" warning layer — so their jobs vanish
   // silently, they don't become data-quality noise.
   function _isSalesRep(emp) {
@@ -5442,7 +5472,7 @@ function openCommissionModal(editId) {
   if (!_canEditCommissions()) { toast('Admin access required'); return; }
   var existing = editId ? (ST.commissions||[]).find(function(c){ return c.id === editId; }) : null;
 
-  var activeEmps = ST.employees.filter(function(e){ return e.active; }).sort(function(a,b){ return a.name.localeCompare(b.name); });
+  var activeEmps = ST.employees.filter(function(e){ return e.active && !_isNoCommissionEmp(e); }).sort(function(a,b){ return a.name.localeCompare(b.name); });
   var empOptions = '<option value="">-- Select --</option>';
   activeEmps.forEach(function(e) {
     var sel = existing && existing.employee_name === e.name ? ' selected' : '';
@@ -5646,6 +5676,7 @@ async function saveCommission(existingId) {
   var entryId = (document.getElementById('comm-entry-id')||{}).value || null;
 
   if (!empName) { alert('Select an employee'); return; }
+  if (_isNoCommissionName(empName)) { alert(empName + ' is left out of commissions.'); return; }
   if (!earnedDate) { alert('Enter an earned date'); return; }
   if (!amount || amount <= 0) { alert('Enter a positive amount'); return; }
   // Punch tying is only required for hourly employees. Salaried employees
@@ -11138,6 +11169,7 @@ function buildEmpForm(emp) {
     '<div><label class="form-label">Albi Salesperson Name</label><input class="form-input" id="emp-albi-sales-name" type="text" value="'+(emp.albi_salesperson_name||emp.name||'')+'" placeholder="Exact name from Albi"></div>' +
     '</div>' +
     '<div style="font-size:11px;color:var(--muted);margin-top:4px;">If the name in Albi differs from their JG name (e.g. "Rylan Reoh" vs "Rylan"), use the Albi name for matching. Leave rate blank if commissions are always case-by-case.</div>' +
+    (_isNoCommissionEmp(emp) ? '<div style="font-size:11px;color:var(--navy);font-weight:600;margin-top:4px;">Left out of commissions, so this rate is not used.</div>' : '') +
     '<div class="form-row">' +
     '</div>';
 }
@@ -12337,7 +12369,7 @@ function _openDayDetailModal(empName, dayKey) {
         block += '</div>';
         return block;
       }).join('');
-    } else if (isAfterHrs && !hasBonusAlready && isAdmin() && !tcApproved) {
+    } else if (isAfterHrs && !hasBonusAlready && isAdmin() && !tcApproved && !_isNoCommissionRow(e)) {
       // After-hours punch with no bonus yet — show manual add button
       commCell = '<button class="btn btn-sm" onclick="addOnCallBonus(\''+e.id+'\');setTimeout(function(){_refreshDayDetailModal(\''+escAttr(empName)+'\',\''+dayKey+'\');},800);" style="background:#2e7d32;color:#fff;border-color:#2e7d32;font-size:9px;padding:2px 6px;">+ $50 Bonus</button>';
     } else if (hasBonusAlready && !punchComms.length) {
@@ -12415,6 +12447,7 @@ async function addOnCallBonus(entryId) {
   if (!isAdmin()) { toast('Admin access required'); return; }
   var entry = ST.entries.find(function(e){ return e.id === entryId; });
   if (!entry) { toast('Entry not found'); return; }
+  if (_isNoCommissionRow(entry)) { toast(entry.employee_name + ' is left out of commissions'); return; }
   if (entry.on_call_bonus_id) { toast('Bonus already paid for this entry'); return; }
   if (entry.on_call_status !== 'yes') { toast('Tech has not confirmed this as on-call'); return; }
 

@@ -10,7 +10,7 @@
 (function(global){
   'use strict';
 
-  var VERSION = '2026-08-11-contacts';
+  var VERSION = '2027-01-01-owner';
 
   // ── CONSTANTS ───────────────────────────────────────────────────────────
   // Partner types — alphabetical. Used by both desktop filter pills and
@@ -86,6 +86,23 @@
     'josh@jg-restoration.com':       'Josh',
     'josh.greil@jg-restoration.com': 'Josh'
   };
+
+  // The owner signs in here and can log a visit, but is never listed, ranked
+  // or assigned as a sales rep. REPS above still maps his sign-in to a name.
+  var NOT_SALES_REPS = ['Josh'];
+  function isSalesRep(name) {
+    return !!name && NOT_SALES_REPS.indexOf(name) === -1;
+  }
+  // Names for any sales rep list. Pass the saved value of a contact so that
+  // editing an old record never changes its rep by itself.
+  function salesRepNames(keep) {
+    var names = [];
+    Object.keys(REPS).forEach(function(em) {
+      var n = REPS[em];
+      if (names.indexOf(n) === -1 && (isSalesRep(n) || n === keep)) names.push(n);
+    });
+    return names.sort();
+  }
 
   // Live rep → home market map. Populated from the employees table at app
   // init via _refreshAllRepMarkets(). Key is the rep's display name (e.g.
@@ -346,6 +363,8 @@
     PARTNER_CONTACT_POSITIONS: PARTNER_CONTACT_POSITIONS,
     primaryContact: primaryContact,
     REPS: REPS,
+    isSalesRep: isSalesRep,
+    salesRepNames: salesRepNames,
     ADMINS: ADMINS,
     MARKETS: MARKETS,
     DEFAULT_MARKET: DEFAULT_MARKET,
