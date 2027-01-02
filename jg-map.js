@@ -1,9 +1,10 @@
 /**
- * JG Restoration - public job map  (jg-map.js v2)
+ * JG Restoration - public job map  (jg-map.js v5)
  *
- * Put this where the map should appear, on any website:
- *   <div data-jg-map><p>See our recent jobs, or call (920) 428-4200 day or night.</p></div>
- *   <script src="https://jgimprovements-arch.github.io/jg-dispatch/jg-map.js" defer></script>
+ * Load this file once, in the <head> of every page or right beside the map. It does nothing on a page without one of these:
+ *   <div id="jg-map"><p>Words shown until the map is here.</p></div>      the full map   (or <div data-jg-map>)
+ *   <div id="jg-home"><p>Words shown until the map is here.</p></div>     the home page widget (or <div data-jg-home>)
+ *   <div id="jg-reviews"></div>                                           only the customer reviews (or <div data-jg-reviews>)
  *
  * One town or one service, for a city page:
  *   <div data-jg-map data-town="Neenah" data-service="water"></div>
@@ -12,10 +13,7 @@
  *   <div data-jg-home data-jobs-page="https://www.jg-restoration.com/recent-projects"></div>
  * If the full map is on the same page, the widget leads there instead.
  *
- * Only the customer reviews:
- *   <div data-jg-reviews></div>
- *
- * Wrap a block in <div data-jg-block> and its headings and town links get the website's look too.
+ * Wrap a block in <div class="jg-block"> (or <div data-jg-block>) and its headings and town links get the website's look too.
  * Fonts come from the page itself (Poppins and Roboto on jg-restoration.com). Nothing extra is loaded.
  *
  * The words inside the div stay on the page until the map has loaded, and if it cannot load.
@@ -35,6 +33,7 @@
     ['water', 'Water damage'], ['rebuild', 'Rebuild'], ['roofing', 'Roofing and siding'], ['fire', 'Fire and smoke'],
     ['mold', 'Mold removal'], ['boardup', 'Board-up'], ['cleaning', 'Cleaning and contents'], ['other', 'Other work']
   ];
+  var MAP = '[data-jg-map],#jg-map', HOMES = '[data-jg-home],#jg-home', REVS = '[data-jg-reviews],#jg-reviews', BLOCK = '[data-jg-block],.jg-block';
   var NAME = {}; SERVICES.forEach(function (s) { NAME[s[0]] = s[1]; });
   var KINDS = { home: 'Home', business: 'Business', apartments: 'Apartments or condos' };
   var HOME = [-90.15, 43.0, -87.45, 45.35];   // the part of Wisconsin shown first
@@ -80,7 +79,7 @@
     function most(sel, name) {
       var sum = {}, top = '';
       Array.prototype.forEach.call(document.querySelectorAll(sel), function (n) {
-        if (!n.offsetWidth || n.closest('[data-jg-block],[data-jg-map],[data-jg-home],[data-jg-reviews]')) return;
+        if (!n.offsetWidth || n.closest([BLOCK, MAP, HOMES, REVS].join())) return;
         var f = getComputedStyle(n).fontFamily; if (!f || /^(times|"times|serif)/i.test(f)) return;
         sum[f] = (sum[f] || 0) + n.textContent.length; if (!top || sum[f] > sum[top]) top = f;
       });
@@ -90,15 +89,15 @@
   }
   // Headings and links that sit beside the map in the pasted block.
   function dress() {
-    if (document.getElementById('jg-block-css') || !document.querySelector('[data-jg-block]')) return;
-    var st = el('style', { id: 'jg-block-css', text: '[data-jg-block]{max-width:1200px;margin:0 auto;font:16px/1.5 var(--jg-body,Roboto,Arial,sans-serif);color:#000;text-align:left}' +
-      '[data-jg-block] h2,[data-jg-block] h3{font-family:var(--jg-head,Poppins,Arial,sans-serif);font-weight:700;color:#043e6e;line-height:1.3;letter-spacing:normal;text-wrap:balance}' +
-      '[data-jg-block] h2{font-size:27px;margin:0 0 8px;text-align:center}[data-jg-block] h2+p{max-width:920px;margin:0 auto 24px;text-align:center}[data-jg-block] h3{font-size:22px;margin:40px 0 12px}' +
-      '[data-jg-block] h4{color:#043e6e}[data-jg-block] a{color:#043e6e}' +
-      '[data-jg-block] .jg-towns{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 16px}[data-jg-block] .jg-towns a{display:block;padding:9px 0;text-decoration:underline}' +
-      '[data-jg-block] .jg-all-jobs summary{cursor:pointer;padding:14px 16px;background:#f2f2f2;margin:0 0 8px;color:#043e6e;font-weight:700}[data-jg-block] .jg-all-jobs summary h3{display:inline;margin:0}[data-jg-block] .jg-all-jobs article{padding:4px 16px 14px;max-width:80ch}' });
+    if (document.getElementById('jg-block-css') || !document.querySelector(BLOCK)) return;
+    var st = el('style', { id: 'jg-block-css', text: ':is([data-jg-block],.jg-block){max-width:1200px;margin:0 auto;font:16px/1.5 var(--jg-body,Roboto,Arial,sans-serif);color:#000;text-align:left}' +
+      ':is([data-jg-block],.jg-block) h2,:is([data-jg-block],.jg-block) h3{font-family:var(--jg-head,Poppins,Arial,sans-serif);font-weight:700;color:#043e6e;line-height:1.3;letter-spacing:normal;text-wrap:balance}' +
+      ':is([data-jg-block],.jg-block) h2{font-size:27px;margin:0 0 8px;text-align:center}:is([data-jg-block],.jg-block) h2+p{max-width:920px;margin:0 auto 24px;text-align:center}:is([data-jg-block],.jg-block) h3{font-size:22px;margin:40px 0 12px}' +
+      ':is([data-jg-block],.jg-block) h4{color:#043e6e}:is([data-jg-block],.jg-block) a{color:#043e6e}' +
+      ':is([data-jg-block],.jg-block) .jg-towns{list-style:none;margin:0;padding:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(150px,1fr));gap:0 16px}:is([data-jg-block],.jg-block) .jg-towns a{display:block;padding:9px 0;text-decoration:underline}' +
+      ':is([data-jg-block],.jg-block) .jg-all-jobs summary{cursor:pointer;padding:14px 16px;background:#f2f2f2;margin:0 0 8px;color:#043e6e;font-weight:700}:is([data-jg-block],.jg-block) .jg-all-jobs summary h3{display:inline;margin:0}:is([data-jg-block],.jg-block) .jg-all-jobs article{padding:4px 16px 14px;max-width:80ch}' });
     document.head.appendChild(st);
-    Array.prototype.forEach.call(document.querySelectorAll('[data-jg-block]'), fonts);
+    Array.prototype.forEach.call(document.querySelectorAll(BLOCK), fonts);
   }
   function stars(n) { return n ? el('span', { 'class': 'stars', role: 'img', 'aria-label': n + ' out of 5 stars', text: '\u2605\u2605\u2605\u2605\u2605'.slice(0, n) }) : null; }
 
@@ -160,7 +159,7 @@
     root.textContent = '';
     var onlyTown = opts.town || host.getAttribute('data-town') || '';
     var onlyService = opts.service || host.getAttribute('data-service') || '';
-    var home = !!(opts.home || host.hasAttribute('data-jg-home'));
+    var home = !!(opts.home || host.matches(HOMES));
     var jobsPage = opts.jobsPage || host.getAttribute('data-jobs-page') || 'https://www.jg-restoration.com/recent-projects';
     var reviewsPage = host.getAttribute('data-reviews-page') || 'https://www.jg-restoration.com/reviews';
     fonts(host);
@@ -249,8 +248,8 @@
     }
     // On the home page a press shows one job from that town and the way to the rest.
     function toJobs(id) {
-      var full = document.querySelector('[data-jg-map]');
-      if (full) return { href: '#jg-map', onclick: function (e) { if (full.jgPick) { e.preventDefault(); full.jgPick(id); } } };
+      var full = document.querySelector(MAP);
+      if (full) return { href: '#' + (full.id || 'jg-map'), onclick: function (e) { if (full.jgPick) { e.preventDefault(); full.jgPick(id); } } };
       var p = id && byId(id);
       return { href: jobsPage + (p ? (jobsPage.indexOf('?') < 0 ? '?' : '&') + 'town=' + encodeURIComponent(p.name) : '') };
     }
@@ -404,22 +403,27 @@
   window.JGMap = { mount: mount, reviews: reviews, card: card, css: CSS, names: NAME, services: SERVICES };
   // The page keeps its own words until the jobs are here, and keeps them if they never come.
   // The home page widget waits until a visitor comes near it, so it never slows the top of the page.
+  var seen = [], got = null, eye = null;
   function auto() {
-    var q = function (x) { return Array.prototype.slice.call(document.querySelectorAll(x)); };
-    var maps = q('[data-jg-map]'), near = q('[data-jg-home],[data-jg-reviews]'), got = null;
+    var q = function (x) { return Array.prototype.filter.call(document.querySelectorAll(x), function (n) { return seen.indexOf(n) < 0 && seen.push(n); }); };
+    var maps = q(MAP), near = q([HOMES, REVS].join());
+    if (!maps.length && !near.length) return;
     dress();
     function go(n) {
       got = got || liveSource().load();
       got.then(function (d) {
         var ready = { load: function () { return Promise.resolve(d); } };
-        if (!n.shadowRoot) (n.hasAttribute('data-jg-reviews') ? reviews : mount)(n, { source: ready });
+        if (!n.shadowRoot) (n.matches(REVS) ? reviews : mount)(n, { source: ready });
       }).catch(function (e) { console.warn('[jg-map]', e && e.message); });
     }
     maps.forEach(go);
     if (!near.length) return;
     if (!window.IntersectionObserver) return near.forEach(go);
-    var eye = new IntersectionObserver(function (seen) { seen.forEach(function (x) { if (x.isIntersecting) { eye.unobserve(x.target); go(x.target); } }); }, { rootMargin: '900px' });
+    eye = eye || new IntersectionObserver(function (saw) { saw.forEach(function (x) { if (x.isIntersecting) { eye.unobserve(x.target); go(x.target); } }); }, { rootMargin: '900px' });
     near.forEach(function (n) { eye.observe(n); });
   }
+  // Some site builders add a block after the page has loaded, so look again then.
+  function again() { auto(); setTimeout(auto, 3000); }
+  if (document.readyState === 'complete') setTimeout(again, 0); else window.addEventListener('load', again);
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', auto); else auto();
 })();
