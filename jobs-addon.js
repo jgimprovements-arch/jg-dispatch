@@ -1,5 +1,6 @@
 // Jobs add-on, the screens. Plain script, no build step. JGJobs.start(element, io, saved)
-// io does the talking: the live page sends each call to the private server function, the preview answers from made-up data.
+// io does the talking: the live page sends each call to the private server function, the practice site answers from made-up data.
+// shell (optional) is the site around these screens: its menu, its own pages, and cards it adds to a project. See jobs-site.js.
 window.JGJobs = (function () {
   'use strict';
   // Project types, status steps and referral sources as set up in JG's Albi, read Jan 2, 2027.
@@ -107,18 +108,19 @@ window.JGJobs = (function () {
   }
 
   var TABS = { info: 'Basic Info', dates: 'Dates', timeline: 'Timeline', money: 'Financial', dry: 'Drybook', files: 'File Manager' };
-  function start(el, io, saved) {
+  function start(el, io, saved, shell) {
     var S = saved || {}, jobs = null, cur = null, tab = TABS[S.tab] ? S.tab : 'info', view = 'All', find = '', col = {}, sort = ['', 1], folder = 'all', sub = 'notes', editing = false, dlg = null, turn = 0;
     el.className = 'jgj';
     var $ = function (s) { return el.querySelector(s); }, each = function (s, f) { Array.prototype.forEach.call(el.querySelectorAll(s), f); };
-    var banner = io.sample ? '<div class="test"><div class="in">Test build with made-up customers. Try anything: nothing here is saved or sent.</div></div>' : '<div class="test"><div class="in">Test build, admins only. Albi is still the real record.</div></div>';
+    var banner = shell ? '' : io.sample ? '<div class="test"><div class="in">Test build with made-up customers. Try anything: nothing here is saved or sent.</div></div>' : '<div class="test"><div class="in">Test build, admins only. Albi is still the real record.</div></div>';
     var go = function (h) { if (location.hash === h || (!h && !location.hash)) route(); else location.hash = h || '#jobs'; };
     var fail = function (e) { el.innerHTML = banner + '<div class="in"><div class="title"><h1>Projects</h1></div><div class="card"><p class="empty" role="alert">' + esc(e.message || 'That didn\'t work. Try again.') + '</p><button id="again">Try again</button></div></div>'; $('#again').onclick = route; };
 
     function route() {
-      var h = location.hash.slice(1), mine = ++turn; editing = false;
-      if (h === 'directory') { cur = null; return directory(); }
-      if (h === 'new') return Promise.all([io.list(), staffList()]).then(function (x) { return x[0]; }).then(function (x) { if (mine === turn) { jobs = x; form(null); } }).catch(fail);
+      var h = location.hash.slice(1), mine = ++turn; editing = false; window.scrollTo(0, 0);
+      if (shell) { shell.at(h); var own = shell.page(h); if (own) { cur = null; dlg = null; el.innerHTML = '<div class="in"><p class="hint" role="status">Opening the page.</p></div>'; return Promise.resolve(own(el, function () { return mine === turn; })).catch(fail); } }
+      if (/^(directory|contacts|companies)(\/|$)/.test(h)) { cur = null; if (h !== 'directory') dir.kind = h.indexOf('companies') ? 'person' : 'company'; if (shell && h === 'directory') dir.kind = ''; dir.q = decodeURIComponent(h.split('/')[1] || (h === 'directory' ? dir.q : '')); if (h !== 'directory') dir.type = ''; return directory(); }
+      if (h === 'new') return Promise.all([io.list(), staffList()]).then(function (x) { return x[0]; }).then(function (x) { if (mine === turn) { jobs = x; if (shell && shell.draft()) S.draft = shell.draft(); form(null); } }).catch(fail);
       if (/^job-/.test(h)) return io.get(h.slice(4)).then(function (d) { if (mine === turn) { if (!cur || cur.job.id !== d.job.id) { tab = TABS[S.tab] ? S.tab : 'info'; folder = 'all'; sub = 'notes'; } S.tab = null; cur = d; detail(); } }).catch(fail);
       return io.list().then(function (x) { if (mine === turn) { jobs = x; cur = null; home(); } }).catch(fail);
     }
@@ -129,12 +131,12 @@ window.JGJobs = (function () {
     var pill = function (s) { return '<span class="st ' + (LOOK[s] || 'Waiting') + '">' + esc(s) + '</span>'; };
     function home() {
       var n = {}; jobs.forEach(function (j) { n[j.status] = (n[j.status] || 0) + 1; }); if (view !== 'All' && !n[view]) view = 'All';
-      el.innerHTML = banner + '<div class="in"><div class="crumb">Projects / All</div><div class="title"><h1>Projects <span class="n">' + jobs.length + '</span></h1><div class="acts"><button id="book">Directory</button><button id="enc">Bring in from Encircle</button><button class="go" id="new">+ Create new</button></div></div>' +
+      el.innerHTML = banner + '<div class="in"><div class="crumb">Projects / All</div><div class="title"><h1>Projects <span class="n">' + jobs.length + '</span></h1><div class="acts">' + (shell ? '' : '<button id="book">Directory</button>') + '<button id="enc">Bring in from Encircle</button><button class="go" id="new">+ Create new</button></div></div>' +
         '<div class="card list"><div class="tools"><select id="view" aria-label="Choose a view"><option value="All">All projects (' + jobs.length + ')</option>' + ORDER.filter(function (s) { return n[s]; }).map(function (s) { return '<option value="' + s + '"' + (s === view ? ' selected' : '') + '>' + s + ' (' + n[s] + ')</option>'; }).join('') + '</select><input id="find" type="search" placeholder="Search names, phone numbers, addresses and claims" aria-label="Search projects"></div>' +
         '<div class="scroll"><table class="plist"><thead><tr>' + COLS.map(function (c) { return '<th><button data-k="' + c[0] + '">' + c[1] + '<i></i></button></th>'; }).join('') + '</tr><tr class="flt">' + COLS.map(function (c) { return '<td><input data-c="' + c[0] + '" aria-label="Filter by ' + c[1].toLowerCase() + '" value="' + esc(col[c[0]] || '') + '"></td>'; }).join('') + '</tr></thead><tbody></tbody></table></div><p class="tot" id="tot" role="status"></p></div></div>';
       $('#find').value = find; rows();
       $('#find').oninput = function () { find = this.value; rows(); }; $('#view').onchange = function () { view = this.value; rows(); };
-      $('#new').onclick = function () { go('#new'); }; $('#enc').onclick = bring; $('#book').onclick = function () { go('#directory'); };
+      $('#new').onclick = function () { go('#new'); }; $('#enc').onclick = bring; if ($('#book')) $('#book').onclick = function () { go('#directory'); };
       each('.flt input', function (i) { i.oninput = function () { col[i.dataset.c] = i.value; rows(); }; });
       each('.plist th button', function (b) { b.onclick = function () { sort = [b.dataset.k, sort[0] === b.dataset.k ? -sort[1] : 1]; rows(); }; });
     }
@@ -189,10 +191,10 @@ window.JGJobs = (function () {
     function info(p) {
       var j = cur.job, c = billing(cur), miss = c.filter(function (x) { return !x[0]; }).length, place = [j.address, j.city, j.state, j.zip].filter(Boolean).join(', ');
       p.innerHTML = '<div class="two"><section class="card"><div class="head"><h2>Basic information</h2></div>' + facts([['Project type', TYPES[j.type_code]], ['Cause of loss', j.cause], ['Status', j.status], ['Property type', j.property_type], ['Date of loss', nice(j.date_of_loss, 1)], ['Location', PLACES[j.location]], ['Address', place], ['Referral source', j.referral_source], ['Year built', j.year_built], ['Insurance', j.insurer], ['Claim number', j.claim_number], ['Deductible', money(j.deductible_cents)]]) + (j.details ? '<div class="long"><dt>Internal details</dt><dd>' + esc(j.details) + '</dd></div>' : '') + '</section>' +
-        '<section class="card"><div class="head"><h2>' + (miss ? count(miss, 'thing') + ' missing before billing' : 'Ready to bill') + '</h2></div><ul class="check">' + c.map(function (x) { return '<li class="' + (x[0] ? 'yes' : 'no') + '">' + (x[0] ? TICK : CROSS) + '<div><b>' + x[1] + '</b><small>' + esc(x[2]) + '</small></div></li>'; }).join('') + '</ul></section></div><div id="linked"></div>' +
+        '<section class="card"><div class="head"><h2>' + (miss ? count(miss, 'thing') + ' missing before billing' : 'Ready to bill') + '</h2></div><ul class="check">' + c.map(function (x) { return '<li class="' + (x[0] ? 'yes' : 'no') + '">' + (x[0] ? TICK : CROSS) + '<div><b>' + x[1] + '</b><small>' + esc(x[2]) + '</small></div></li>'; }).join('') + '</ul></section></div><div id="linked"></div><div id="extra"></div>' +
         peopleCards() +
         grid('Assigned equipment', GEAR, gear(), 'No equipment yet. It comes in with the project from Encircle.');
-      wirePeople();
+      wirePeople(); if (shell) shell.job(cur, $('#extra'));
       io.matches({ address: j.address, city: j.city }).then(function (m) { // other projects at this address
         var box = $('#linked'); if (!box || cur.job.id !== j.id) return; m = m.filter(function (x) { return x.id !== j.id; });
         if (m.length) box.innerHTML = grid('Linked projects', ['Name', 'Customer', 'Status'], m.map(function (x) { return '<tr><td><a href="#job-' + esc(x.id) + '"><b>' + esc(x.number) + '</b></a></td><td>' + esc(x.customer_name) + '</td><td>' + pill(x.status) + '</td></tr>'; }));
@@ -265,10 +267,10 @@ window.JGJobs = (function () {
     // ---- the directory: one record per person or company, searched on the server, 50 at a time ----
     var dir = { q: '', kind: '', type: '' }, pulled = 0;
     function directory() {
-      el.innerHTML = banner + '<div class="in"><div class="crumb"><button class="back" id="back">Projects</button> / Directory</div><div class="title"><h1>Directory <span class="n" id="dn"></span></h1><div class="acts"><button id="dr" hidden></button><button id="dl">Bring in from Albi</button><button class="go" id="da">+ Add</button></div></div><p id="du" role="status" class="hint"></p><div class="card list"><div class="tools three"><select id="dk" aria-label="People or companies">' + opts([['', 'People and companies'], ['person', 'People'], ['company', 'Companies']], dir.kind) + '</select><select id="dt" aria-label="Type"><option value="">Every type</option></select><input id="dq" type="search" placeholder="Search names, companies, phone numbers and emails" aria-label="Search the directory"></div><div class="scroll"><table class="dir"><thead><tr><th>Name</th><th>Type</th><th>Company</th><th>Phone number</th><th>Email</th><th>Town</th><th>Comes from</th><th>Jobs</th></tr></thead><tbody></tbody></table></div><p class="tot" role="status"></p></div></div>'; dlg = null;
-      $('#back').onclick = function () { go(''); }; $('#dq').value = dir.q; var shown = [], last = 0, timer;
+      el.innerHTML = banner + '<div class="in"><div class="crumb"><button class="back" id="back">' + (shell ? 'Relationships</button> / ' + (dir.kind === 'company' ? 'Organizations' : dir.kind ? 'Contacts' : 'All') : 'Projects</button> / Directory') + '</div><div class="title"><h1>' + (shell && dir.kind ? dir.kind === 'company' ? 'Organizations' : 'Contacts' : 'Directory') + ' <span class="n" id="dn"></span></h1><div class="acts"><button id="dr" hidden></button><button id="dl">Bring in from Albi</button><button class="go" id="da">+ Add</button></div></div><p id="du" role="status" class="hint"></p><div class="card list"><div class="tools three"><select id="dk" aria-label="People or companies">' + opts([['', 'People and companies'], ['person', 'People'], ['company', 'Companies']], dir.kind) + '</select><select id="dt" aria-label="Type"><option value="">Every type</option></select><input id="dq" type="search" placeholder="Search names, companies, phone numbers and emails" aria-label="Search the directory"></div><div class="scroll"><table class="dir"><thead><tr><th>Name</th><th>Type</th><th>Company</th><th>Phone number</th><th>Email</th><th>Town</th><th>Comes from</th><th>Jobs</th></tr></thead><tbody></tbody></table></div><p class="tot" role="status"></p></div></div>'; dlg = null;
+      $('#back').onclick = function () { go(shell ? '#directory' : ''); }; $('#dq').value = dir.q; var shown = [], last = 0, timer;
       var load = function (more) { var n = ++last; return io.directory({ q: dir.q, kind: dir.kind, type: dir.type, skip: more === 1 ? shown.length : 0, limit: 50 }).then(function (r) {
-        if (n !== last || !$('.dir')) return; shown = more === 1 ? shown.concat(r.people) : r.people; $('#dn').textContent = r.total.toLocaleString('en-US'); $('#dt').innerHTML = opts(r.types, dir.type, 'Every type');
+        if (n !== last || !$('.dir')) return; shown = more === 1 ? shown.concat(r.people) : r.people; $('#dn').textContent = (shell && dir.kind ? r.found : r.total).toLocaleString('en-US'); $('#dt').innerHTML = opts(r.types, dir.type, 'Every type');
         $('#dr').hidden = !r.review; $('#dr').textContent = r.review === 1 ? '1 possible repeat' : r.review.toLocaleString('en-US') + ' possible repeats';
         $('.dir tbody').innerHTML = shown.map(function (x, i) { var j = (x.jobs || 0) + (x.rebuild_jobs || 0); return '<tr><td><button class="lnk" data-i="' + i + '">' + esc(x.name) + '</button>' + (x.job_title ? '<small>' + esc(x.job_title) + '</small>' : '') + '</td><td>' + esc(kinds(x)) + '</td><td>' + esc(x.company || '') + '</td><td>' + esc(x.phone || '') + '</td><td>' + esc(x.email || '') + '</td><td>' + esc(x.city || '') + '</td><td>' + esc((x.came_from || ['Added here']).join(', ')) + '</td><td>' + (j || '') + '</td></tr>'; }).join('') || '<tr><td colspan="8" class="empty">' + (r.total ? 'Nobody matches. Clear the search.' : 'Empty so far. Bring your contacts in from Albi, or add someone.') + '</td></tr>';
         $('.tot').innerHTML = 'Showing ' + shown.length + ' of ' + r.found.toLocaleString('en-US') + (shown.length < r.found ? ' <button id="dm">Show more</button>' : ''); if ($('#dm')) $('#dm').onclick = function () { this.disabled = true; load(1); };
@@ -486,5 +488,5 @@ window.JGJobs = (function () {
     window.addEventListener('hashchange', route); route();
     return { state: function () { var F = $('form'), o = null; if (F && !editing) { o = {}; Array.prototype.forEach.call(F.elements, function (x) { if (x.name === 'staff') (o.staff = o.staff || {})[x.dataset.role] = x.value; else if (x.name) o[x.name] = x.value; }); } return { tab: tab, draft: o }; } };
   }
-  return { start: start, readSheet: readSheet, fromExport: fromExport, shortName: shortName, drying: drying, billing: billing, steps: steps };
+  return { U: { esc: esc, nice: nice, when: when, day: day, money: money, count: count, list: list, TYPES: TYPES, PLACES: PLACES, ORDER: ORDER, LOOK: LOOK, SOURCES: SOURCES, PROPERTY: PROPERTY, material: material }, start: start, readSheet: readSheet, fromExport: fromExport, shortName: shortName, drying: drying, billing: billing, steps: steps };
 })();
