@@ -36,7 +36,7 @@
     { label: 'Contacts',            icon: '📇',  url: 'contacts.html',        key: 'contacts',        allow: ALL,  main: ALL },
     { label: 'Admin Panel',         icon: '🛡',  url: 'admin.html',           key: 'admin',           allow: ['Admin'], main: ['Admin'] },
     { label: 'Fleet',               icon: '🚐',  url: 'vehicles.html',        key: 'fleet',           allow: [PM, 'Office', 'Admin'], main: [] },
-    { label: 'Time Reports',        icon: '📊',  url: 'time_reports.html',    key: 'time_reports',    allow: [PM, 'Office', 'Admin'], main: ['Payroll'] },
+    { label: 'Time Reports',        icon: '📊',  url: 'time_reports.html',    key: 'time_reports',    allow: [PM, 'Admin'], main: ['Payroll'] },
     { label: 'QA Review',           icon: '🔍',  url: 'qa.html',              key: 'qa',              allow: [PM, 'Estimator', 'Office', 'Admin'], main: [], group: 'ai' },
     { label: 'Adjuster Rebuttal',   icon: '⚖️',  url: 'adjuster.html',        key: 'adjuster',        allow: [PM, 'Estimator', 'Office', 'Admin'], main: ['Estimator'], group: 'ai' },
     { label: 'Recon Estimate',      icon: '🏗️',  url: 'recon.html',           key: 'recon',           allow: [PM, 'Estimator', 'Admin'], main: ['Estimator'], group: 'ai' },
