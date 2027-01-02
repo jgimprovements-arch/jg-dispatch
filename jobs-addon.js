@@ -315,9 +315,13 @@ window.JGJobs = (function () {
       var ready = function () { var c = function (k) { return all().filter(function (r) { return r.kind === k; }).length; }, n = function (k, w) { return c(k).toLocaleString('en-US') + ' ' + w; }; q1('#fw').textContent = all().length ? 'Found ' + n('person', 'people') + ' and ' + n('company', 'companies') + '. Anyone already here is updated, not doubled.' : ''; q1('#fy').disabled = !all().length; };
       if (io.sample) q1('#fs').onclick = function () { sets = [{ rows: io.albiList() }]; ready(); };
       else q1('#ff').onchange = function () { q1('#pm').textContent = ''; Promise.all(Array.prototype.map.call(this.files, function (f) { return readSheet(f).then(fromExport).then(function (rows) { return { rows: rows }; }); })).then(function (x) { sets = x; ready(); }).catch(function (e) { sets = []; ready(); q1('#pm').textContent = e.message; }); };
+      var finished = function (sum, n) { // one plain ending: what came in, and one button
+        if (!dlg.open) return;
+        box('<h2>Done</h2><p role="status">' + (n === 1 ? 'The one contact in your file is in.' : 'All ' + n.toLocaleString('en-US') + ' in your file are in.') + ' ' + sum.added.toLocaleString('en-US') + ' added, ' + sum.updated.toLocaleString('en-US') + ' already here and updated.</p><p class="ends"><button id="x" class="go">Close</button></p>'); q1('#x').focus();
+      };
       q1('#fy').onclick = function () { busy(this, function () {
         var rows = all().sort(function (a, b) { return (a.kind === 'company' ? 0 : 1) - (b.kind === 'company' ? 0 : 1); }), at = 0, sum = { added: 0, updated: 0 }; q1('.bar').hidden = false;
-        var step = function () { return io.directoryLoad(rows.slice(at, at + 200)).then(function (r) { at += 200; sum.added += r.added; sum.updated += r.updated; if (!q1('#fw')) return; q1('.bar i').style.width = Math.min(100, 100 * at / rows.length) + '%'; q1('#fw').textContent = at < rows.length ? at.toLocaleString('en-US') + ' of ' + rows.length.toLocaleString('en-US') + ' done. Keep this page open.' : sum.added.toLocaleString('en-US') + ' added, ' + sum.updated.toLocaleString('en-US') + ' updated.'; if (at < rows.length) return step(); return after(); }); };
+        var step = function () { return io.directoryLoad(rows.slice(at, at + 200)).then(function (r) { at += 200; sum.added += r.added; sum.updated += r.updated; if (!q1('#fw')) return; q1('.bar i').style.width = Math.min(100, 100 * at / rows.length) + '%'; if (at < rows.length) { q1('#fw').textContent = at.toLocaleString('en-US') + ' of ' + rows.length.toLocaleString('en-US') + ' done. Keep this page open.'; return step(); } finished(sum, rows.length); return after(); }); };
         return step(); }); };
     }
 
