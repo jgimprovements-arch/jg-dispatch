@@ -5164,7 +5164,7 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
     var fmtOpened = function(v) { var d = v ? new Date(v) : null; return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'}) : '—'; };
     var u = '<div style="margin-top:14px;border:1px solid var(--border);border-left:4px solid var(--navy);border-radius:8px;padding:12px 14px;">';
     u += '<div style="font-size:12px;font-weight:700;color:var(--navy);">No closed date: '+undated.length+' job'+(undated.length!==1?'s':'')+', not in the total</div>';
-    u += '<div style="font-size:11px;color:var(--muted);margin:4px 0 10px;line-height:1.5;">Albi has these closed, but this page can\'t read the closing date yet. Jobs last invoiced before '+new Date(COMMISSION_START_DATE+'T00:00:00').toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'})+' are left off. Newest opened first. Check that the commission wasn\'t already paid before you add one.';
+    u += '<div style="font-size:11px;color:var(--muted);margin:4px 0 10px;line-height:1.5;">Albi has these closed, but its closing date couldn\'t be read. Jobs last invoiced before '+new Date(COMMISSION_START_DATE+'T00:00:00').toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'})+' are left off. Newest opened first. Check that the commission wasn\'t already paid before you add one.';
     if (undatedInLedger) u += ' '+undatedInLedger+' more '+(undatedInLedger!==1?'are':'is')+' already in the ledger.';
     if (undatedUnknownRep) u += ' '+undatedUnknownRep+' more '+(undatedUnknownRep!==1?'have':'has')+' a rep name that isn\'t on the staff list.';
     u += '</div>';
@@ -5309,12 +5309,43 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
   return h;
 }
 
+// Albi leaves the closing date out of its all-jobs list but gives it on a job's
+// own record: the day its status last changed. Read it only for jobs that pass
+// every other test, a few at a time. A job that can't be read keeps "No date".
+async function _readClosingDates(jobs) {
+  var inLedger = {};
+  (ST.commissions || []).forEach(function(c){ inLedger[c.job_id] = true; });
+  var need = jobs.filter(function(j) {
+    return j.closedBoolean && !j.closedDate && parseFloat(j.actualRevenue || 0) > 0 &&
+      (j.salesPerson || '').trim() && !_isNoCommissionName(j.salesPerson) &&
+      !inLedger[j.id] && !_isBeforeCommissionStart(j) && /^\d+$/.test(j.id);
+  });
+  var got = 0;
+  for (var i = 0; i < need.length; i += 5) {
+    await Promise.all(need.slice(i, i + 5).map(async function(j) {
+      try {
+        var ask = function(){ return fetch('https://jg-albi-proxy.josh-70f.workers.dev?id=' + j.id); };
+        var r = await ask().catch(ask);   // one more try if the line drops
+        var d = r.ok ? await r.json() : null;
+        // Albi gives this time in UTC without saying so. Marking it keeps a job
+        // closed in the evening on the right day here.
+        var t = d && String(d.id) === String(j.id) && d.closedBoolean === true ? String(d.statusDate || '') : '';
+        if (/^\d{4}-\d{2}-\d{2}$/.test(t)) t += 'T12:00:00';
+        else if (t && !/(Z|[+-]\d{2}:?\d{2})$/.test(t)) t += 'Z';
+        if (t && !isNaN(new Date(t).getTime())) { j.closedDate = t; got++; }
+      } catch(e) {}
+    }));
+  }
+  if (got) { try { localStorage.setItem(_ALBI_CACHE_KEY, JSON.stringify({ ts: Date.now(), jobs: jobs })); } catch(e) {} }
+}
+
 async function _loadCommPreview(forceRefresh) {
   if (_commPreviewLoading) return;
   _commPreviewLoading = true;
   if (forceRefresh) { _albiJobs = null; try { localStorage.removeItem(_ALBI_CACHE_KEY); } catch(e){} }  // force refresh of entire cache
   try {
     await ensureAlbiJobsLoaded();
+    await _readClosingDates(_albiJobs || []);
     _commPreviewData = _albiJobs || [];
   } catch(err) {
     console.warn('Albi preview load failed:', err);
