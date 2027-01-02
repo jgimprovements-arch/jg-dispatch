@@ -5062,9 +5062,10 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
     var actual = parseFloat(j.actualRevenue || 0);
     if (!(actual > 0)) return false;              // must have ACTUAL revenue posted (not estimate)
     var d = j.closedDate ? new Date(j.closedDate) : null;
-    if (!d || isNaN(d.getTime())) return false;
+    if (!d || isNaN(d.getTime())) return true;    // no real closed date: listed apart, never counted
     return d >= rangeStart && d <= rangeEnd;
   });
+  function _hasClosedDate(j) { return !!j.closedDate && !isNaN(new Date(j.closedDate).getTime()); }
 
   // Map to JG employees — match on albi_salesperson_name OR employee name
   eligible = eligible.map(function(j) {
@@ -5121,6 +5122,35 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
     unmatched = [];  // non-admin never sees unmatched
   }
 
+  // Jobs Albi gives no closed date for. They stay out of the date window, the
+  // counts and the unpaid total, and show in their own list below.
+  var undated = matched.filter(function(j){ return !_hasClosedDate(j) && !j.alreadyConverted; });
+  var undatedInLedger = matched.filter(function(j){ return !_hasClosedDate(j) && j.alreadyConverted; }).length;
+  var undatedUnknownRep = unmatched.filter(function(j){ return !_hasClosedDate(j); }).length;
+  matched = matched.filter(_hasClosedDate);
+  unmatched = unmatched.filter(_hasClosedDate);
+  undated.sort(function(a,b){ return String(b.createdAt || '').localeCompare(String(a.createdAt || '')); });
+  function _undatedHtml() {
+    if (!undated.length) return '';
+    var fmtOpened = function(v) { var d = v ? new Date(v) : null; return d && !isNaN(d.getTime()) ? d.toLocaleDateString('en-US',{month:'numeric',day:'numeric',year:'2-digit'}) : '—'; };
+    var u = '<div style="margin-top:14px;border:1px solid var(--border);border-left:4px solid var(--navy);border-radius:8px;padding:12px 14px;">';
+    u += '<div style="font-size:12px;font-weight:700;color:var(--navy);">No closed date: '+undated.length+' job'+(undated.length!==1?'s':'')+', not in the total</div>';
+    u += '<div style="font-size:11px;color:var(--muted);margin:4px 0 10px;line-height:1.5;">Albi marks these closed but doesn\'t send the date, so they can be years old. Newest opened first. Check that the commission wasn\'t already paid before you add one.';
+    if (undatedInLedger) u += ' '+undatedInLedger+' more '+(undatedInLedger!==1?'are':'is')+' already in the ledger.';
+    if (undatedUnknownRep) u += ' '+undatedUnknownRep+' more '+(undatedUnknownRep!==1?'have':'has')+' a rep name that isn\'t on the staff list.';
+    u += '</div>';
+    u += '<table class="tc-table" style="font-size:12px;"><thead><tr><th>Job</th><th>Opened</th><th>Closed</th><th>Rep</th><th style="text-align:right;">Actual Revenue</th><th></th></tr></thead><tbody>';
+    undated.forEach(function(j, i) {
+      u += '<tr><td><strong>'+j.name+'</strong><div style="font-size:10px;color:var(--muted);">'+(j.customerName||'')+(j.projectType?' • '+j.projectType:'')+'</div></td>';
+      u += '<td style="font-size:11px;white-space:nowrap;">'+fmtOpened(j.createdAt)+'</td>';
+      u += '<td style="font-size:11px;white-space:nowrap;color:var(--muted);">No date</td>';
+      u += '<td>'+j.matchedEmployee.name+'</td>';
+      u += '<td style="text-align:right;white-space:nowrap;font-weight:700;">$'+parseFloat(j.actualRevenue || 0).toLocaleString()+'</td>';
+      u += '<td>'+(canEdit ? '<button class="btn btn-sm" onclick="_convertJobToCommission('+(matched.length + i)+')" style="font-size:11px;">→ Add</button>' : '')+'</td></tr>';
+    });
+    return u + '</tbody></table></div>';
+  }
+
   // ─── NO RESULTS BLOCK ────────────────────────────────────────────────
   if (!matched.length && !unmatched.length) {
     h += '<div class="card-body">';
@@ -5128,10 +5158,11 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
     var rangeDesc = _commPreviewFilter.mode === 'custom'
       ? ('between ' + (_commPreviewFilter.from || '?') + ' and ' + (_commPreviewFilter.to || '?'))
       : ('in the last ' + (_commPreviewFilter.days || 30) + ' days');
-    h += 'No closed Albi jobs with <strong>actual revenue</strong> and a salesperson assignment ' + rangeDesc;
+    h += 'No jobs with a known closed date, <strong>actual revenue</strong> and a salesperson ' + rangeDesc;
     if (!isAdminUser) h += ' attributed to you';
     h += '.<br><span style="font-size:11px;margin-top:6px;display:block;color:var(--muted);">Commission preview requires: <code style="background:rgba(13,45,94,.05);padding:1px 6px;border-radius:3px;">closedBoolean = true</code>, <code style="background:rgba(13,45,94,.05);padding:1px 6px;border-radius:3px;">actualRevenue > 0</code>, and <code style="background:rgba(13,45,94,.05);padding:1px 6px;border-radius:3px;">salesPerson</code> populated in Albi.</span>';
-    h += '</div></div></div>';
+    h += '</div>' + _undatedHtml() + '</div></div>';
+    window._commPreviewEligible = undated;
     return h;
   }
 
@@ -5240,10 +5271,11 @@ function _renderCommissionPreview(isAdminUser, myName, canEdit) {
     h += '</div>';
   }
 
+  h += _undatedHtml();
   h += '</div></div>';
 
   // Store matched list for action callbacks (only matched can be converted)
-  window._commPreviewEligible = matched;
+  window._commPreviewEligible = matched.concat(undated);
 
   return h;
 }
@@ -11769,7 +11801,8 @@ var _albiJobs = null;
 // Standalone Albi load — safe to call from anywhere, caches globally.
 // Stores {id, name, market} for job pickers + {salesPerson, actualRevenue, closedBoolean, updatedAt, status, projectType}
 // for the commission preview feature. Existing consumers only use id/name/market so they're unaffected.
-var _ALBI_CACHE_KEY = 'jg_albi_jobs_v1';
+try { localStorage.removeItem('jg_albi_jobs_v1'); } catch(e) {}  // held the wrong closed dates
+var _ALBI_CACHE_KEY = 'jg_albi_jobs_v2';
 var _ALBI_CACHE_TTL = 12 * 60 * 60 * 1000;   // 12h — jobs don't churn fast; "↻ Refresh" forces a reload
 
 function _albiNormalize(p) {
@@ -11783,7 +11816,10 @@ function _albiNormalize(p) {
     salesPerson: p.salesPerson || null, actualRevenue: p.actualRevenue || null,
     estimatedRevenue: p.estimatedRevenue || null, closedBoolean: p.closedBoolean === true,
     status: p.status || null, projectType: p.projectType || null, updatedAt: p.updatedAt || null,
-    closedDate: p.statusDate || p.updatedAt || null, customerName: p.customerName || null, url: p.url || null
+    // Only a real status date counts. updatedAt is just the last time anything in
+    // the record changed: on Dec 22, 2026 Albi touched 2,795 jobs in five minutes
+    // and old jobs looked newly closed.
+    closedDate: p.statusDate || null, createdAt: p.createdAt || null, customerName: p.customerName || null, url: p.url || null
   };
 }
 function _albiFetchPage(page) {
