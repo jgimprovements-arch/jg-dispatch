@@ -385,24 +385,9 @@ window.JGJobs = (function () {
           '<polyline fill="none" stroke="' + (p.dry ? '#1f8b4c' : '#e85d04') + '" stroke-width="3" vector-effect="non-scaling-stroke" points="' + ks.map(function (k) { return X(k).toFixed(1) + ',' + Y(p.by[k]).toFixed(1); }).join(' ') + '"/></svg><span class="big' + (p.dry ? '' : ' wet') + '">' + esc(p.last) + (p.unit === 'pt' ? ' pt' : '%') + '</span><small>' + (p.removed ? 'Removed' : 'Goal ' + esc(p.goal == null ? 'not set' : p.goal + '%')) + '</small></div>';
       }).join('') + '</div>';
     }
-    // ---- files: folders on the left, what's in them on the right ----
+    // ---- files: see job-files.js ----
     function files(p) {
-      var G = [['all', 'All'], ['docs', 'Documents', ['form', 'document', 'sketch']], ['photo', 'Images', ['photo']], ['video', 'Videos', ['video']], ['report', 'Reports', ['report']]], K = { form: 'Form', document: 'Document', sketch: 'Sketch', video: 'Video', report: 'Report' };
-      var inside = function (g) { return cur.files.filter(function (f) { return !g[2] || g[2].indexOf(f.kind) > -1; }); }, g = G.filter(function (x) { return x[0] === folder; })[0], f = inside(g), ph = f.filter(function (x) { return x.kind === 'photo'; }), other = f.filter(function (x) { return x.kind !== 'photo'; }), rooms = {};
-      ph.forEach(function (x) { var r = x.room || 'No room'; (rooms[r] = rooms[r] || []).push(x); });
-      var body = (other.length ? '<ul class="files">' + other.map(function (x) { return '<li><div><b>' + esc(x.filename) + '</b><small>' + K[x.kind] + ', ' + when(x.taken_at) + '</small></div>' + (x.url ? '<a class="btn" target="_blank" rel="noopener" href="' + esc(x.url) + '">Open</a>' : io.sample ? '<button class="sm">Open</button>' : '<small>' + (x.copy_error ? 'Could not be copied' : 'Not copied yet') + '</small>') + '</li>'; }).join('') + '</ul>' : '') +
-        Object.keys(rooms).map(function (r) { return '<h3>' + esc(r) + '</h3><div class="photos">' + rooms[r].map(function (x) { return '<button data-i="' + ph.indexOf(x) + '">' + (x.url ? '<img loading="lazy" alt="' + esc(r + (x.stage === 'after' ? ', after' : '')) + '" src="' + esc(x.url) + '">' : '<img alt="Not copied yet">') + '<small>' + (x.stage === 'after' ? 'After, ' : '') + when(x.taken_at) + '</small></button>'; }).join('') + '</div>'; }).join('');
-      p.innerHTML = '<section class="card fm"><nav class="folders" aria-label="Folders"><h3>Folders</h3>' + G.map(function (x) { return '<button data-f="' + x[0] + '" aria-pressed="' + (x[0] === folder) + '">' + x[1] + '<span>' + inside(x).length + '</span></button>'; }).join('') + '</nav><div><h2>' + g[1] + '</h2>' + (body || '<p class="empty">This folder is empty. Files come in with the project from Encircle.</p>') + '</div></section>';
-      each('.folders button', function (b) { b.onclick = function () { folder = b.dataset.f; files(p); }; });
-      each('.photos button', function (b) { b.onclick = function () { show(ph, +b.dataset.i); }; });
-      each('.sm', function (b) { b.onclick = function () { note('This is a sample, so there is no file behind it. On a real project the PDF from Encircle opens here.'); }; });
-    }
-    function show(ph, i) {
-      var f = ph[i = (i + ph.length) % ph.length];
-      dlg.innerHTML = '<img alt="' + esc(f.room || 'Photo') + '" src="' + esc(f.url || '') + '"><div class="d"><div class="head"><div><b>' + esc(f.room || 'No room') + (f.stage === 'after' ? ', after the work' : '') + '</b><small>' + when(f.taken_at) + (f.taken_by ? ', ' + esc(f.taken_by) : '') + '</small></div><div><button id="p">Previous</button> <button id="n">Next</button> <button id="x">Close</button></div></div></div>';
-      dlg.querySelector('#p').onclick = function () { show(ph, i - 1); }; dlg.querySelector('#n').onclick = function () { show(ph, i + 1); }; dlg.querySelector('#x').onclick = function () { dlg.close(); };
-      dlg.onkeydown = function (e) { if (e.key === 'ArrowLeft') show(ph, i - 1); if (e.key === 'ArrowRight') show(ph, i + 1); };
-      if (!dlg.open) dlg.showModal();
+      JGFiles.draw(p, { cur: cur, io: io, U: JGJobs.U, now: function () { return cur; }, set: function (d) { if (cur && cur.job.id === d.job.id) { cur = d; var b = el.querySelector('[data-t=files] .badge'); if (b) b.textContent = d.files.length; if (tab === 'files' && $('#pane')) files($('#pane')); dlg.onclose = function () { if (!dlg.open && el.contains(dlg)) detail(); }; /* the counts at the top, once the window is closed */ } } });
     }
     function readings(p) {
       var dr = drying(cur), air = cur.readings.filter(function (r) { return r.kind !== 'moisture'; }), K = { air: 'Affected area', outside_air: 'Unaffected or outside', dehumidifier: 'Dehumidifier' }, unit = function (r) { var e = cur.equipment.filter(function (e) { return e.source_id === r.v.unit_id; })[0]; return K[r.kind] + (e && e.asset ? ' ' + e.asset : ''); };
@@ -466,7 +451,7 @@ window.JGJobs = (function () {
         FIELDS.forEach(function (g) { g[1].forEach(function (f) { var m = $('#m-' + f[0]); if (m) { m.textContent = bad[f[0]] || ''; F.elements[f[0]].classList.toggle('bad', !!bad[f[0]]); } }); });
         var first = Object.keys(bad)[0]; if (first) { F.elements[first].focus(); $('#err').textContent = 'Check the fields in red.'; return; }
         $('#save').disabled = true; $('#err').textContent = '';
-        (j ? io.update(j.id, out).then(function () { return j.id; }) : io.create(out, picks()).then(function (x) { return x.id; })).then(function (id) { tab = 'info'; go('#job-' + id); }).catch(function (x) { $('#save').disabled = false; $('#err').textContent = x.message; });
+        (j ? io.update(j.id, out).then(function () { return j.id; }) : io.create(Object.keys(out).reduce(function (o, k) { if (out[k] !== '') o[k] = out[k]; return o; }, {}), picks()).then(function (x) { return x.id; })).then(function (id) { tab = 'info'; go('#job-' + id); }).catch(function (x) { $('#save').disabled = false; $('#err').textContent = x.message; });
       };
       window.scrollTo(0, 0);
     }

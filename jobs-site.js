@@ -10,7 +10,7 @@ window.JGSite = (function () {
   // state: on = built here. live = your platform already has it. no = not built.
   const MENU = [
     ['dash', 'Dashboard', [['tasks', 'Tasks', 'on', 'Albi opens on this list too.'], ['board', 'Status board', 'on', 'Every project in its status. Drag a card to move it.'], ['overview', 'Overview', 'on', 'The main numbers. Albi\'s Sales and custom reports aren\'t here.']]],
-    ['proj', 'Projects', [['jobs', 'Projects', 'on', 'List, filters, new project, and the six tabs on each one. Estimates, invoices, payment requests and floor plans aren\'t here yet.']], 1],
+    ['proj', 'Projects', [['jobs', 'Projects', 'on', 'List, filters, new project, and the six tabs on each one. Files can be added, downloaded together, and found by structure and room. Estimates, invoices, payment requests and floor plans aren\'t here yet.']], 1],
     ['list', 'Leads', [['leads', 'Leads', 'on', 'The XactAnalysis list. Made-up leads only. The link to XactAnalysis isn\'t built.']], 1],
     ['cal', 'Scheduler', [['schedule', 'Scheduler', 'on', 'Month and list view, by person. Your crews use the Dispatch board today.']], 1],
     ['map', 'Map', [['map', 'Map', 'on', 'Projects by town on a simple map. No streets or directions yet.']], 1],
